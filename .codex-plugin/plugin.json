@@ -1,0 +1,19 @@
+{
+  "name": "visual-image-studio",
+  "version": "0.1.0",
+  "description": "Visual Image Studio plugin",
+  "author": {
+    "name": "Local developer"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Visual Image Studio",
+    "shortDescription": "Use Visual Image Studio in Codex.",
+    "longDescription": "Visual Image Studio adds a local Codex plugin scaffold.",
+    "developerName": "Local developer",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": "Help me use Visual Image Studio."
+  },
+  "mcpServers": "./.mcp.json"
+}
