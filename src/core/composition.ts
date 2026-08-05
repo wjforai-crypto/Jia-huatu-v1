@@ -262,3 +262,29 @@ export function buildGenerationPrompt(spec: CompositionSpec): string {
     "严格保持上述空间关系和视觉层级，但输出应是一张完整自然的成品图，不要出现构图框、辅助线、标签或批注。",
   ].join("\n");
 }
+
+// The original preview helpers remain source-compatible for early callers. The
+// versioned implementation lives in the composition module and is re-exported
+// here so adapters that still import `core/composition` can opt into it.
+export {
+  COMPOSITION_SCHEMA_VERSION,
+  COMPOSITION_RENDERER_VERSION,
+  createCompositionDocument,
+  normalizeCompositionDocument,
+  validateCompositionDocument,
+  assertValidCompositionDocument,
+  assertCompositionDocument,
+  renderComposition,
+  renderCompositionDocumentSvg,
+  compileGenerationEffect,
+  compileGenerationPrompt,
+} from "../composition/index.js";
+export type {
+  CompositionDocument,
+  CompositionDocumentInput,
+  CompositionValidationIssue,
+  CompositionValidationResult,
+  GenerationEffect,
+  GenerationEffectOptions,
+  RenderedComposition,
+} from "../composition/index.js";

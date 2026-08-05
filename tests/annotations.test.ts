@@ -4,6 +4,13 @@ import {
   normalizeAnnotations,
   type AnnotationInput,
 } from "../src/core/annotations.js";
+import {
+  compileEditEffect,
+  deriveReviewArtifacts,
+  normalizeAnnotationDocument,
+  normalizedToPixels,
+  pixelsToNormalized,
+} from "../src/review/index.js";
 
 describe("annotation export seam", () => {
   it("exports normalized geometry and separates modify from preserve regions", () => {
@@ -58,5 +65,44 @@ describe("annotation export seam", () => {
     expect(prompt).toContain("删除路人");
     expect(prompt).toContain("人物脸部完全不变");
     expect(prompt).toContain("其他未标注区域保持不变");
+  });
+});
+
+describe("annotation vector review compiler", () => {
+  it("round-trips normalized geometry and keeps preserve regions authoritative", () => {
+    const pixels = { left: 120, top: 60, width: 240, height: 180 };
+    const normalized = pixelsToNormalized(pixels, { width: 800, height: 600 });
+    expect(normalized).toEqual({ x: 0.15, y: 0.1, width: 0.3, height: 0.3 });
+    expect(normalizedToPixels(normalized, { width: 800, height: 600 })).toEqual(pixels);
+
+    const document = normalizeAnnotationDocument({
+      sourceImage: { width: 800, height: 600, revisionId: "image-r1" },
+      annotations: [
+        { id: "modify", kind: "rect", mode: "modify", instruction: "remove object", bounds: { left: 100, top: 100, width: 200, height: 160 } },
+        { id: "preserve", kind: "rect", mode: "preserve", instruction: "keep face", bounds: { left: 120, top: 120, width: 80, height: 80 } },
+      ],
+    });
+    const derived = deriveReviewArtifacts(document);
+    expect(derived.changeMask.empty).toBe(false);
+    expect(derived.changeMask.regions[0]?.excludedBy).toEqual(["preserve"]);
+    expect(derived.preserveMask.regions).toHaveLength(1);
+    expect(derived.overlay.type).toBe("annotation-overlay");
+  });
+
+  it("rejects an empty effective mask and records the execution mode", () => {
+    const document = normalizeAnnotationDocument({
+      sourceImage: { width: 100, height: 100 },
+      annotations: [{ id: "preserve", kind: "rect", mode: "preserve", instruction: "keep all", bounds: { left: 0, top: 0, width: 100, height: 100 } }],
+    });
+    expect(() => compileEditEffect(document)).toThrow(/effective modify/i);
+
+    const editable = normalizeAnnotationDocument({
+      sourceImage: { width: 100, height: 100 },
+      annotations: [{ id: "change", kind: "lasso", mode: "modify", instruction: "replace object", bounds: { left: 20, top: 20, width: 30, height: 30 }, points: [{ x: 20, y: 20 }, { x: 50, y: 50 }] }],
+    });
+    const effect = compileEditEffect(editable, { executionMode: "exact-mask" });
+    expect(effect.executionMode).toBe("exact-mask");
+    expect(effect.preserveWins).toBe(true);
+    expect(effect.prompt).toContain("replace object");
   });
 });

@@ -72,3 +72,40 @@ export function buildEditPrompt(input: EditPromptInput): string {
   ];
   return sections.join("\n\n");
 }
+
+// Re-export the browser-independent review compiler alongside the legacy
+// Fabric-oriented helpers above. This keeps the early API working while making
+// the new AnnotationDocument and EditEffect seams available to the kernel.
+export {
+  ANNOTATION_SCHEMA_VERSION,
+  normalizeAnnotationDocument,
+  createAnnotationDocument,
+  pixelsToNormalized,
+  normalizedToPixels,
+  validateAnnotationDocument,
+  assertValidAnnotationDocument,
+  assertAnnotationDocument,
+  deriveReviewArtifacts,
+  deriveMasks,
+  deriveChangeMask,
+  derivePreserveMask,
+  deriveAnnotationOverlay,
+  compileEditEffect,
+  compileEditPrompt,
+} from "../review/index.js";
+export type {
+  AnnotationDocument,
+  AnnotationDocumentInput,
+  AnnotationSourceImage,
+  AnnotationValidationIssue,
+  AnnotationValidationResult,
+  AnnotationOverlayDescriptor,
+  DerivedReviewArtifacts,
+  EditEffect,
+  EditEffectOptions,
+  EditExecutionMode,
+  NormalizedBounds,
+  Point,
+  VectorMaskDescriptor,
+  VectorMaskRegion,
+} from "../review/index.js";

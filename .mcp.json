@@ -1,3 +1,9 @@
 {
-  "mcpServers": {}
+  "mcpServers": {
+    "visual-image-studio": {
+      "command": "node",
+      "args": ["dist/server.js"],
+      "cwd": "."
+    }
+  }
 }

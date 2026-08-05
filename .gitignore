@@ -4,3 +4,4 @@ coverage/
 *.log
 .visual-image-studio-data/
 *.tmp
+tmp/

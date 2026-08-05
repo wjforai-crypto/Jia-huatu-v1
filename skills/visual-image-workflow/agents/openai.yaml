@@ -1,0 +1,4 @@
+interface:
+  display_name: "Visual Image Workflow"
+  short_description: "Preview composition before precise image generation and revision"
+  default_prompt: "Use $visual-image-workflow to preview this prompt as a composition before generating and editing the image."
