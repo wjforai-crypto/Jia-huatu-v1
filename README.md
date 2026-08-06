@@ -59,6 +59,14 @@ Local Web 只绑定 loopback，使用短期 bearer token、严格 CSP、固定�
 
 Skill slug 仍为 `visual-image-workflow`，Composition、Annotation、Headless 等 Schema 仍使用 `visual-image-studio.*` 前缀。请不要在集成中把这些内部兼容名替换为公开品牌。
 
+## 开放源代码与技术归属
+
+Jia Huatu v1 不是任何单一 GitHub 项目的 fork。当前 Git 历史与源码审计未发现从特定第三方仓库复制或移植的业务代码；构图文档、确定性 SVG 渲染、工作流状态机、Artifact Store、Revision DAG 和版本暗房均为本项目实现。
+
+项目通过包管理器直接使用下列开放源代码技术：MCP TypeScript SDK 与 MCP Apps SDK（MCP 工具、资源和嵌入式 UI 通信）、Fabric.js（可交互批注画布）、Zod（输入与 Schema 校验）、TypeScript、esbuild 和 Vitest。HTML、SVG、Canvas 与 Web APIs 属于开放标准；Codex 和宿主 `image_gen` 是外部执行环境，不作为本仓库代码或依赖分发。
+
+各项目链接、实际锁定版本、用途、许可证及“借鉴 API / 架构”和“复制代码”的边界，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。本项目许可证不覆盖第三方组件；第三方组件继续服从各自许可证。
+
 ## 隐私与本地优先
 
 项目快照、事件、批注、Mask 和图片制品默认写入宿主提供的本地数据目录；项目 JSON 不内嵌大段 base64。路径会 canonicalize，导入时校验真实 MIME、大小和内容哈希。除非用户另行操作，数据不会自动上传或发布。
