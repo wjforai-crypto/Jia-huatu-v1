@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -19,7 +19,7 @@ await build({
   target: ["es2022"],
   sourcemap: true,
   minify: false,
-  legalComments: "none",
+  legalComments: "external",
 });
 
 await build({
@@ -32,7 +32,7 @@ await build({
   target: ["node20"],
   sourcemap: true,
   minify: false,
-  legalComments: "none",
+  legalComments: "external",
   banner: { js: "#!/usr/bin/env node" },
 });
 
@@ -41,3 +41,8 @@ await writeFile(resolve(dist, "build-info.json"), `${JSON.stringify({
   builtAt: new Date().toISOString(),
   uiResource: "ui://visual-image-studio/v1.html",
 }, null, 2)}\n`, "utf8");
+
+await Promise.all([
+  copyFile(resolve(root, "LICENSE"), resolve(dist, "LICENSE")),
+  copyFile(resolve(root, "THIRD_PARTY_NOTICES.md"), resolve(dist, "THIRD_PARTY_NOTICES.md")),
+]);
