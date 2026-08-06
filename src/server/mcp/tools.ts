@@ -96,6 +96,56 @@ function intentType(value: Record<string, unknown>): string {
   return stringValue(value.type) ?? stringValue(value.kind) ?? stringValue(value.intent) ?? "";
 }
 
+const COMPOSITION_DOCUMENT_KEYS = [
+  "schema", "schemaVersion", "version", "rendererVersion", "title", "prompt", "aspectRatio", "width", "height",
+  "canvas", "camera", "visualCenter", "lighting", "palette", "style", "meaning", "compositionGuidance", "negativeConstraints", "subjects",
+  "layers", "textZones", "markups", "notes", "requiredContent", "forbiddenContent",
+] as const;
+
+function compactCompositionInput(value: unknown): Record<string, unknown> | undefined {
+  const source = isRecord(value) ? value : undefined;
+  if (!source) return undefined;
+  const document = isRecord(source.document) ? source.document : source;
+  const compact: Record<string, unknown> = {};
+  for (const key of COMPOSITION_DOCUMENT_KEYS) {
+    if (document[key] !== undefined) compact[key] = clone(document[key]);
+  }
+  return compact;
+}
+
+/** Normalize UI-only intents before they cross into StudioKernel. */
+function normalizeUiIntent(intent: Record<string, unknown>): Record<string, unknown> {
+  switch (intentType(intent)) {
+    case "approve-composition":
+      return { type: "ApproveComposition" };
+    case "revise-composition": {
+      const composition = compactCompositionInput(intent.composition ?? intent.document);
+      const instruction = stringValue(intent.instruction);
+      return {
+        type: "ReviseComposition",
+        ...(instruction ? { summary: instruction } : {}),
+        ...(composition && Object.keys(composition).length ? { composition } : {}),
+      };
+    }
+    case "save-review":
+      return {
+        type: "SaveReview",
+        ...(intent.document !== undefined ? { annotationDocument: intent.document } : {}),
+      };
+    case "request-image-edit":
+      return {
+        type: "RequestImageEdit",
+        ...(intent.document !== undefined ? { annotationDocument: intent.document } : {}),
+      };
+    case "restore-revision":
+      return { type: "RestoreRevision", revisionId: intent.revisionId };
+    case "select-revision":
+      throw new Error("select-revision is read-only; use visual_project_read with atRevisionId.");
+    default:
+      return intent;
+  }
+}
+
 function summaryForEnvelope(operation: string, envelope: { projectId: string; projectVersion: number; phase: string; next: string }): string {
   return `${operation}: ${envelope.phase}; next ${envelope.next}; project version ${envelope.projectVersion}.`;
 }
@@ -339,6 +389,7 @@ async function buildStudioSnapshot(
       height: preview.height,
     });
     composition = {
+      document,
       svg: preview.svg,
       title: document.title,
       directorNotes: document.notes,
@@ -385,6 +436,7 @@ async function buildStudioSnapshot(
   }
   return {
     projectId: readModel.projectId,
+    projectVersion: readModel.projectVersion,
     projectTitle: readModel.brief.title ?? readModel.brief.prompt,
     phase: readModel.phase,
     ...(composition ? { composition } : {}),
@@ -428,13 +480,18 @@ export function createVisualToolHandlers(
       const commandId = stringValue(args.commandId);
       const expectedProjectVersion = args.expectedProjectVersion;
       if (!projectId || !commandId || typeof expectedProjectVersion !== "number" || !isRecord(args.intent)) throw new Error("projectId, expectedProjectVersion, commandId, and intent are required.");
-      let intent = clone(args.intent);
+      let intent = normalizeUiIntent(clone(args.intent));
       let additional: Record<string, unknown> = {};
       const type = intentType(intent);
       if (type === "CompleteEffect") {
         const prepared = await prepareComposition(context, intent);
         intent = prepared.intent;
         additional = { compositionPreview: { ...prepared.preview, artifactRef: prepared.previewArtifact } };
+      } else if (type === "ReviseComposition" && isRecord(intent.composition)) {
+        const document = createCompositionDocument(intent.composition as never);
+        const validation = validateCompositionDocument(document);
+        if (!validation.valid) throw new CompositionValidationError(validation);
+        intent = { ...intent, composition: document };
       } else if (type === "SaveReview" || type === "RequestImageEdit") {
         const readModel = await context.kernel.read({ projectId });
         const document = normalizeReview(annotationRawFromIntent(intent, readModel), readModel);
@@ -469,7 +526,17 @@ export function createVisualToolHandlers(
         commandId,
         intent: intent as StudioIntent,
       });
-      return resultFor(summaryForEnvelope("visual_project_advance", envelope), { ...envelope, ...additional });
+      // Mutation callers (including the UI bridge) need the same complete
+      // presentation snapshot as a subsequent read.  Keep the existing
+      // structured envelope/additional fields intact and expose the snapshot
+      // through MCP `_meta` so image/artifact references remain host-owned.
+      const latestModel = await context.kernel.read({ projectId });
+      const studioSnapshot = await buildStudioSnapshot(context, latestModel, imageDataLimit);
+      return resultFor(
+        summaryForEnvelope("visual_project_advance", envelope),
+        { ...envelope, ...additional },
+        { studioSnapshot },
+      );
     } catch (cause) {
       return errorResult(cause);
     }
@@ -547,28 +614,28 @@ export function registerVisualImageStudioTools(
 ): Record<string, RegisteredTool> {
   const handlers = createVisualToolHandlers(context, options);
   const visualProjectOpen = server.registerTool("visual_project_open", {
-    title: "Open visual project",
-    description: "Create or resume a Visual Image Studio project.",
+    title: "Open Jia Huatu v1 project",
+    description: "Create or resume a Jia Huatu v1 project.",
     inputSchema: openInputSchema,
   }, async (args) => handlers.visualProjectOpen(args as unknown as Record<string, unknown>));
   const visualProjectAdvance = server.registerTool("visual_project_advance", {
-    title: "Advance visual project",
-    description: "Apply one validated Visual Image Studio intent at an expected project version.",
+    title: "Advance Jia Huatu v1 project",
+    description: "Apply one validated Jia Huatu v1 intent at an expected project version.",
     inputSchema: advanceInputSchema,
   }, async (args) => handlers.visualProjectAdvance(args as unknown as Record<string, unknown>));
   const visualProjectRead = server.registerTool("visual_project_read", {
-    title: "Read visual project",
-    description: "Read the current Visual Image Studio state and immutable revision history.",
+    title: "Read Jia Huatu v1 project",
+    description: "Read the current Jia Huatu v1 state and immutable revision history.",
     inputSchema: readInputSchema,
   }, async (args) => handlers.visualProjectRead(args as unknown as Record<string, unknown>));
   const visualArtifactRecord = server.registerTool("visual_artifact_record", {
-    title: "Record image artifact",
-    description: "Import an explicit local PNG, JPEG, WebP, or GIF file for the current image effect.",
+    title: "Record Jia Huatu v1 image artifact",
+    description: "Import an explicit local PNG, JPEG, WebP, or GIF file for the current Jia Huatu v1 image effect.",
     inputSchema: artifactInputSchema,
   }, async (args) => handlers.visualArtifactRecord(args as unknown as Record<string, unknown>));
   const visualStudioOpen = registerAppTool(server, "visual_studio_open", {
-    title: "Open Visual Image Studio",
-    description: "Open the Visual Image Studio preview or review canvas for a project.",
+    title: "Open Jia Huatu v1",
+    description: "Open the Jia Huatu v1 preview or review canvas for a project.",
     inputSchema: studioOpenInputSchema,
     _meta: { ui: { resourceUri: options.uiResourceUri ?? UI_RESOURCE_URI } },
   }, async (args) => handlers.visualStudioOpen(args as unknown as Record<string, unknown>));

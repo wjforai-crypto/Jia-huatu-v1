@@ -47,8 +47,8 @@ export function createVisualImageStudioServer(options: VisualImageStudioServerOp
 } {
   const context = options.context ?? createApplicationContext(options.contextOptions);
   const server = new McpServer({
-    name: options.serverName ?? "visual-image-studio",
-    version: options.serverVersion ?? "0.1.0",
+    name: options.serverName ?? "jia-huatu-v1",
+    version: options.serverVersion ?? "1.0.0",
   });
   const handlers = createVisualToolHandlers(context, options);
   registerVisualImageStudioTools(server, context, options);

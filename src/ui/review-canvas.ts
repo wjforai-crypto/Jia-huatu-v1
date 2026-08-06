@@ -201,88 +201,91 @@ export function mountVersionComparison(
   const heading = document.createElement("div");
   heading.style.cssText = "display:flex;justify-content:space-between;gap:12px;align-items:baseline";
   const title = document.createElement("h3");
-  title.textContent = "版本暗房";
+  title.textContent = "历史版本";
   title.style.cssText = "margin:0;color:#e9e4da;font:600 15px/1.4 Georgia,'Noto Serif SC',serif";
   const hint = document.createElement("span");
-  hint.textContent = "拖动滑块对照前后版本";
+  hint.textContent = "点击版本查看大图";
   hint.style.cssText = "font-size:11px;color:#8fa0a8";
   heading.append(title, hint);
   const stage = document.createElement("div");
-  stage.style.cssText = "position:relative;aspect-ratio:16/9;min-height:140px;overflow:hidden;background:#0b1116;border-radius:12px;border:1px solid rgba(226,219,205,.13)";
-  const after = document.createElement("img");
-  const beforeWrap = document.createElement("div");
-  beforeWrap.style.cssText = "position:absolute;inset:0;width:50%;overflow:hidden;border-right:2px solid #d8a56a;z-index:1";
-  const before = document.createElement("img");
-  for (const image of [before, after]) {
-    image.alt = "";
-    image.style.cssText = "display:block;width:100%;height:100%;object-fit:contain;background:#0b1116";
-  }
-  beforeWrap.append(before);
-  stage.append(after, beforeWrap);
-  const slider = document.createElement("input");
-  slider.type = "range";
-  slider.min = "0";
-  slider.max = "100";
-  slider.value = "50";
-  slider.setAttribute("aria-label", "前后版本对比滑块");
-  slider.style.cssText = "width:100%;accent-color:#d8a56a";
-  const labels = document.createElement("div");
-  labels.style.cssText = "display:flex;justify-content:space-between;color:#8fa0a8;font-size:11px";
-  const beforeLabel = document.createElement("span");
-  const afterLabel = document.createElement("span");
-  labels.append(beforeLabel, afterLabel);
+  stage.style.cssText = "position:relative;aspect-ratio:16/9;min-height:140px;overflow:hidden;background:#0b1116;border-radius:12px;border:1px solid rgba(226,219,205,.13);display:flex;align-items:center;justify-content:center";
+  const preview = document.createElement("img");
+  preview.dataset.versionPreview = "true";
+  preview.className = "vis-version-preview";
+  preview.alt = "";
+  preview.style.cssText = "display:block;width:100%;height:100%;object-fit:contain;background:#0b1116";
+  const empty = document.createElement("p");
+  empty.textContent = "暂无历史版本";
+  empty.style.cssText = "margin:0;color:#8fa0a8;font-size:12px";
+  stage.append(preview, empty);
   const strip = document.createElement("div");
-  strip.style.cssText = "display:flex;gap:7px;overflow:auto;padding-bottom:3px;align-items:flex-start";
-  root.append(heading, stage, slider, labels, strip);
+  strip.dataset.versionStrip = "true";
+  strip.style.cssText = "display:flex;gap:8px;overflow:auto;padding-bottom:3px;align-items:flex-start";
+  root.append(heading, stage, strip);
   mount.append(root);
 
   let selectedId: string | undefined;
   const update = (items: RevisionThumbnail[]): void => {
-    const valid = items.filter((item) => item.src);
-    const selected = valid.find((item) => item.id === selectedId)
-      ?? valid.find((item) => item.status === "current")
-      ?? valid[valid.length - 1];
+    const valid = items.slice();
+    const selected = valid.find((item) => item.id === selectedId) ?? valid[valid.length - 1];
     selectedId = selected?.id;
-    const previous = valid.length > 1 ? valid[valid.length - 2] : selected;
-    before.src = previous?.src ?? "";
-    after.src = selected?.src ?? "";
-    beforeLabel.textContent = previous ? `前 · ${previous.label}` : "前版本";
-    afterLabel.textContent = selected ? `后 · ${selected.label}` : "后版本";
+    preview.src = selected?.src ?? "";
+    preview.alt = selected ? `当前版本大图：${selected.label}` : "";
+    preview.setAttribute("aria-label", selected ? `当前版本大图：${selected.label}` : "历史版本大图预览");
+    preview.hidden = !selected;
+    empty.hidden = Boolean(selected);
     strip.replaceChildren();
     for (const item of valid) {
-      const card = document.createElement("div");
+      const card = document.createElement("article");
+      card.dataset.versionCard = item.id;
+      card.className = "vis-version-card";
       card.style.cssText = "display:flex;flex:none;flex-direction:column;gap:4px;align-items:stretch;width:78px";
       const button = document.createElement("button");
       button.type = "button";
+      button.dataset.versionSelect = item.id;
+      button.className = "vis-version-select";
       button.title = item.label;
       button.setAttribute("aria-label", `选择版本：${item.label}`);
+      button.setAttribute("aria-pressed", item.id === selected?.id ? "true" : "false");
       button.style.cssText = `width:78px;height:52px;padding:0;border-radius:7px;overflow:hidden;border:1px solid ${item.id === selected?.id ? "#d8a56a" : "rgba(226,219,205,.16)"};background:#0b1116;cursor:pointer`;
       const thumb = document.createElement("img");
+      thumb.dataset.versionThumbnail = item.id;
       thumb.src = item.src;
       thumb.alt = item.label;
       thumb.style.cssText = "width:100%;height:100%;object-fit:cover";
       button.append(thumb);
-      button.addEventListener("click", () => {
+      const selectRevision = (): void => {
         selectedId = item.id;
         onSelect?.(item.id);
         update(items);
-      });
+      };
+      button.addEventListener("click", selectRevision);
       card.append(button);
-      if (onRestore) {
-        const restore = document.createElement("button");
-        restore.type = "button";
-        restore.textContent = "恢复";
-        restore.setAttribute("aria-label", `恢复版本：${item.label}`);
-        restore.style.cssText = "border:1px solid rgba(216,165,106,.38);border-radius:5px;padding:3px 4px;background:#17232a;color:#ddc5a2;font:11px inherit;cursor:pointer";
-        restore.addEventListener("click", () => onRestore(item.id));
-        card.append(restore);
-      }
+      const label = document.createElement("span");
+      label.dataset.versionLabel = item.id;
+      label.textContent = item.label;
+      label.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#aebbc0;font-size:11px;line-height:1.3";
+      card.append(label);
+      card.addEventListener("click", (event) => {
+        const target = event.target;
+        if (target instanceof Element && target.closest("button")) return;
+        selectRevision();
+      });
+      const restore = document.createElement("button");
+      restore.type = "button";
+      restore.dataset.versionRestore = item.id;
+      restore.className = "vis-version-restore";
+      restore.textContent = "恢复";
+      restore.setAttribute("aria-label", `恢复版本：${item.label}`);
+      restore.style.cssText = "border:1px solid rgba(216,165,106,.38);border-radius:5px;padding:3px 4px;background:#17232a;color:#ddc5a2;font:11px inherit;cursor:pointer";
+      restore.addEventListener("click", (event) => {
+        event.stopPropagation();
+        onRestore?.(item.id);
+      });
+      card.append(restore);
       strip.append(card);
     }
   };
-  slider.addEventListener("input", () => {
-    beforeWrap.style.width = `${slider.value}%`;
-  });
   update(revisions);
   return { element: root, update, destroy: () => root.remove() };
 }
@@ -522,7 +525,7 @@ function fabricObjectForPlan(plan: AnnotationRenderPlan, runtime: FabricRuntime)
   const style = fabricStyleOptions(plan.fabricObject);
   const bounds = plan.bounds;
   if (plan.kind === "rect") {
-    return new runtime.Rect({ ...style, left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height });
+    return new runtime.Rect({ ...style, left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, originX: "left", originY: "top" });
   }
   if (plan.kind === "ellipse") {
     return new runtime.Ellipse({
@@ -531,6 +534,8 @@ function fabricObjectForPlan(plan: AnnotationRenderPlan, runtime: FabricRuntime)
       top: bounds.top + bounds.height / 2,
       rx: bounds.width / 2,
       ry: bounds.height / 2,
+      originX: "center",
+      originY: "center",
     });
   }
   if (plan.kind === "text") {
@@ -541,6 +546,8 @@ function fabricObjectForPlan(plan: AnnotationRenderPlan, runtime: FabricRuntime)
       top: bounds.top,
       width: Math.max(1, bounds.width || Number(plan.fabricObject?.width) || 180),
       ...(bounds.height > 0 ? { height: bounds.height } : {}),
+      originX: "left",
+      originY: "top",
     });
   }
   const path = plan.path
@@ -590,6 +597,7 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
       // registered in AnnotationSession.  Fabric's native drawing mode would
       // create an additional untracked `path:created` object.
       if (fabricCanvas) fabricCanvas.isDrawingMode = false;
+      updateCanvasInteractionMode();
     });
     toolbar.append(button);
   }
@@ -701,16 +709,27 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
   let pointerPoints: Point[] = [];
   let rebuildingObjects = false;
 
+  /** Keep Fabric's native selection/move gesture separate from annotation drawing. */
+  const updateCanvasInteractionMode = (): void => {
+    if (!fabricCanvas) return;
+    const selectable = activeTool === "select";
+    for (const object of fabricCanvas.getObjects()) {
+      object.set({ selectable, evented: true });
+    }
+    fabricCanvas.renderAll();
+  };
+
+  const activateSelectTool = (): void => {
+    activeTool = "select";
+    updateToolbar();
+    updateCanvasInteractionMode();
+  };
+
   const comparison = mountVersionComparison(
     comparisonMount,
     options.revisions ?? [],
     (revisionId) => {
-      status.textContent = `已选择版本 ${revisionId}，等待宿主读取对应快照。`;
-      if (options.bridge) {
-        void options.bridge.sendIntent({ type: "select-revision", revisionId }).then((result) => {
-          if (!result.ok) status.textContent = result.error?.userMessage ?? "宿主未接受版本选择。";
-        });
-      }
+      status.textContent = `已选择版本 ${revisionId}，仅在当前图库中预览。`;
     },
     (revisionId) => {
       status.textContent = `正在请求恢复版本 ${revisionId}……`;
@@ -723,8 +742,14 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
   );
 
   const updateToolbar = (): void => {
-    for (const [tool, button] of toolButtons) button.style.cssText = buttonStyle(tool === activeTool);
-    for (const [mode, button] of modeButtons) button.style.cssText = buttonStyle(mode === activeMode);
+    for (const [tool, button] of toolButtons) {
+      button.style.cssText = buttonStyle(tool === activeTool);
+      button.setAttribute("aria-pressed", tool === activeTool ? "true" : "false");
+    }
+    for (const [mode, button] of modeButtons) {
+      button.style.cssText = buttonStyle(mode === activeMode);
+      button.setAttribute("aria-pressed", mode === activeMode ? "true" : "false");
+    }
     undoButton.disabled = !session.canUndo();
     redoButton.disabled = !session.canRedo();
     undoButton.style.opacity = undoButton.disabled ? ".45" : "1";
@@ -758,7 +783,7 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
       for (const plan of plans) {
         const object = fabricObjectForPlan(plan, fabricRuntime);
         object.data = { ...(object.data ?? {}), annotationId: plan.annotationId };
-        object.set({ data: object.data, selectable: true, evented: true });
+        object.set({ data: object.data, selectable: activeTool === "select", evented: true });
         fabricCanvas.add(object);
       }
       const selected = selectedId
@@ -786,10 +811,11 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
       fabricObject: object.toObject?.(["data"]) ?? {},
     });
     object.data = { ...(object.data ?? {}), annotationId: record.id };
-    object.set({ data: object.data, selectable: true, evented: true });
+    object.set({ data: object.data, selectable: activeTool === "select", evented: true });
     fabricCanvas.add(object);
     fabricCanvas.renderAll();
     selectAnnotation(record.id);
+    activateSelectTool();
     syncDocument();
   };
 
@@ -802,15 +828,20 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
       width: Math.abs(end.x - start.x),
       height: Math.abs(end.y - start.y),
     };
-    if (bounds.width < 3 && bounds.height < 3) return;
+    if (bounds.width < 3 && bounds.height < 3) {
+      // A click is not a shape, and the gesture must not leak into a later
+      // pointerup when Fabric emits a duplicate/cancelled event.
+      pointerStart = undefined;
+      return;
+    }
     if (transientObject) {
       fabricCanvas.remove(transientObject);
       transientObject = undefined;
     }
     const color = activeMode === "preserve" ? "#73b9c5" : activeMode === "comment" ? "#d8a56a" : "#e27f6f";
     const base = { left: bounds.left, top: bounds.top, fill: "rgba(0,0,0,0.02)", stroke: color, strokeWidth: 3, transparentCorners: false };
-    if (activeTool === "rect") addFabricObject(new fabricRuntime.Rect({ ...base, width: bounds.width, height: bounds.height }));
-    if (activeTool === "ellipse") addFabricObject(new fabricRuntime.Ellipse({ ...base, rx: bounds.width / 2, ry: bounds.height / 2, left: bounds.left + bounds.width / 2, top: bounds.top + bounds.height / 2 }));
+    if (activeTool === "rect") addFabricObject(new fabricRuntime.Rect({ ...base, width: bounds.width, height: bounds.height, originX: "left", originY: "top" }));
+    if (activeTool === "ellipse") addFabricObject(new fabricRuntime.Ellipse({ ...base, rx: bounds.width / 2, ry: bounds.height / 2, left: bounds.left + bounds.width / 2, top: bounds.top + bounds.height / 2, originX: "center", originY: "center" }));
     if (activeTool === "arrow") {
       const path = arrowPathFromPoints(start, end);
       addFabricObject(new fabricRuntime.Path(path, { fill: "", stroke: color, strokeWidth: 3, selectable: true }), [start, end]);
@@ -826,13 +857,41 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
       fabricCanvas.isDrawingMode = false;
       fitCanvasToStage(session.getImage());
       rebuildFabricObjects();
+      updateCanvasInteractionMode();
       fabricCanvas.renderAll();
       fabricCanvas.on("mouse:down", (event) => {
+        const eventTarget = (event as Record<string, unknown>).target as FabricObjectLike | undefined;
+        const targetId = eventTarget?.data?.annotationId as string | undefined;
+        if (eventTarget && targetId) {
+          selectAnnotation(targetId);
+          activateSelectTool();
+          return;
+        }
         const pointer = fabricCanvas?.getScenePoint(event.e as Event);
         if (!pointer || activeTool === "select") return;
         if (activeTool === "text") {
-          const object = new fabricRuntime!.Textbox(instruction.value.trim() || "在此输入说明", { left: pointer.x, top: pointer.y, width: 180, fill: "#f1eee7", fontSize: 22, backgroundColor: "rgba(11,17,22,.72)" });
+          // Clicking an existing label is a selection/move gesture, not a
+          // request to create another placeholder. Fabric continues its
+          // native selection handling after this callback returns.
+          if (eventTarget) {
+            const targetId = eventTarget.data?.annotationId as string | undefined;
+            if (targetId) selectAnnotation(targetId);
+            return;
+          }
+          const object = new fabricRuntime!.Textbox(instruction.value.trim() || "在此输入说明", {
+            left: pointer.x,
+            top: pointer.y,
+            width: 180,
+            originX: "left",
+            originY: "top",
+            fill: "#f1eee7",
+            fontSize: 22,
+            backgroundColor: "rgba(11,17,22,.72)",
+          });
           addFabricObject(object);
+          // A newly-created label is immediately selected so the next drag
+          // moves it instead of creating another text object.
+          activateSelectTool();
           return;
         }
         pointerStart = pointer;
@@ -842,13 +901,53 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
         const pointer = fabricCanvas?.getScenePoint(event.e as Event);
         if (!pointer || !pointerStart || !fabricRuntime || !fabricCanvas || activeTool === "select" || activeTool === "text") return;
         pointerPoints.push(pointer);
-        if (activeTool === "brush" || activeTool === "lasso") return;
         const bounds = { left: Math.min(pointerStart.x, pointer.x), top: Math.min(pointerStart.y, pointer.y), width: Math.abs(pointer.x - pointerStart.x), height: Math.abs(pointer.y - pointerStart.y) };
         if (transientObject) fabricCanvas.remove(transientObject);
         const color = activeMode === "preserve" ? "#73b9c5" : activeMode === "comment" ? "#d8a56a" : "#e27f6f";
-        transientObject = activeTool === "ellipse"
-          ? new fabricRuntime.Ellipse({ left: bounds.left + bounds.width / 2, top: bounds.top + bounds.height / 2, rx: bounds.width / 2, ry: bounds.height / 2, fill: "rgba(0,0,0,.02)", stroke: color, strokeWidth: 3 })
-          : new fabricRuntime.Rect({ ...bounds, fill: "rgba(0,0,0,.02)", stroke: color, strokeWidth: 3 });
+        if (activeTool === "brush" || activeTool === "lasso") {
+          const points = pointerPoints.length > 1 ? pointerPoints : [pointerStart, pointer];
+          const pathData = `M ${points.map((point) => `${point.x} ${point.y}`).join(" L ")}`;
+          transientObject = new fabricRuntime.Path(pathData, {
+            fill: activeTool === "lasso" ? "rgba(216,165,106,.08)" : "",
+            stroke: color,
+            strokeWidth: activeTool === "lasso" ? 2 : 4,
+            selectable: false,
+            evented: false,
+          });
+        } else if (activeTool === "arrow") {
+          transientObject = new fabricRuntime.Path(arrowPathFromPoints(pointerStart, pointer), {
+            fill: "",
+            stroke: color,
+            strokeWidth: 3,
+            selectable: false,
+            evented: false,
+          });
+        } else if (activeTool === "ellipse") {
+          transientObject = new fabricRuntime.Ellipse({
+            left: bounds.left + bounds.width / 2,
+            top: bounds.top + bounds.height / 2,
+            rx: bounds.width / 2,
+            ry: bounds.height / 2,
+            originX: "center",
+            originY: "center",
+            fill: "rgba(0,0,0,.02)",
+            stroke: color,
+            strokeWidth: 3,
+            selectable: false,
+            evented: false,
+          });
+        } else {
+          transientObject = new fabricRuntime.Rect({
+            ...bounds,
+            originX: "left",
+            originY: "top",
+            fill: "rgba(0,0,0,.02)",
+            stroke: color,
+            strokeWidth: 3,
+            selectable: false,
+            evented: false,
+          });
+        }
         fabricCanvas.add(transientObject);
         fabricCanvas.renderAll();
       });
@@ -856,11 +955,15 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
         const pointer = fabricCanvas?.getScenePoint(event.e as Event);
         if (!pointer || !pointerStart || activeTool === "select" || activeTool === "text") return;
         if (activeTool === "brush" || activeTool === "lasso") {
-          if (transientObject) fabricCanvas?.remove(transientObject);
+          if (transientObject) {
+            fabricCanvas?.remove(transientObject);
+            transientObject = undefined;
+          }
           const points = pointerPoints.length > 1 ? pointerPoints : [pointerStart, pointer];
           const pathData = `M ${points.map((point) => `${point.x} ${point.y}`).join(" L ")}`;
           const color = activeMode === "preserve" ? "#73b9c5" : activeMode === "comment" ? "#d8a56a" : "#e27f6f";
           addFabricObject(new fabricRuntime!.Path(pathData, { fill: activeTool === "lasso" ? "rgba(216,165,106,.08)" : "", stroke: color, strokeWidth: activeTool === "lasso" ? 2 : 4 }), points);
+          pointerStart = undefined;
         } else {
           finishShape(pointer);
         }
@@ -970,6 +1073,7 @@ export function mountReviewCanvas(options: ReviewCanvasOptions): ReviewCanvasCon
       activeTool = tool;
       updateToolbar();
       if (fabricCanvas) fabricCanvas.isDrawingMode = false;
+      updateCanvasInteractionMode();
     },
     setMode: (mode) => {
       activeMode = mode;

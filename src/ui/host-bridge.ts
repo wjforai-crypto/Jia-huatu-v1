@@ -140,7 +140,32 @@ function snapshotFrom(value: unknown): StudioUiSnapshot | undefined {
   return undefined;
 }
 
+function errorFrom(value: unknown): HostBridgeResult["error"] | undefined {
+  const root = asRecord(value);
+  const structured = asRecord(root?.structuredContent);
+  const nestedResult = asRecord(root?.result);
+  const nestedStructured = asRecord(nestedResult?.structuredContent);
+  const candidate = asRecord(root?.error)
+    ?? asRecord(structured?.error)
+    ?? asRecord(nestedResult?.error)
+    ?? asRecord(nestedStructured?.error);
+  if (!candidate) return undefined;
+  const userMessage = typeof candidate.userMessage === "string"
+    ? candidate.userMessage
+    : typeof candidate.message === "string" ? candidate.message : "The host rejected this operation.";
+  return {
+    code: typeof candidate.code === "string" ? candidate.code : "HOST_TOOL_ERROR",
+    userMessage,
+    ...(typeof candidate.retryable === "boolean" ? { retryable: candidate.retryable } : {}),
+  };
+}
+
 function hostResultFrom(value: unknown): HostBridgeResult {
+  const root = asRecord(value);
+  const mappedError = errorFrom(value);
+  if (root?.isError === true || mappedError) {
+    return { ok: false, ...(mappedError ? { error: mappedError } : { error: { code: "HOST_TOOL_ERROR", userMessage: "The host rejected this operation.", retryable: false } }) };
+  }
   const payload = unwrapToolPayload(value);
   const record = asRecord(payload);
   if (!record) return typeof payload === "string" ? { ok: true, message: payload } : { ok: true };
@@ -158,34 +183,108 @@ function hostResultFrom(value: unknown): HostBridgeResult {
   return { ok: true, ...(snapshot ? { snapshot } : {}) };
 }
 
+/**
+ * Mutation acknowledgements are allowed to contain only the new envelope
+ * identity/version/phase.  Preserve the existing UI model until a complete
+ * read snapshot arrives; this prevents a save/revise response from collapsing
+ * the canvas into an empty shell.
+ */
+function mergeMutationSnapshot(previous: StudioUiSnapshot, next: StudioUiSnapshot): StudioUiSnapshot {
+  return clone({ ...previous, ...next });
+}
+
 function compactDocument(document: AnnotationDocument): AnnotationDocument {
   // Fabric JSON can contain large, host-specific presentation data.  The
   // bridge carries only document truth; source bytes and artifacts stay in
   // the host snapshot as references.
   return {
-    ...clone(document),
+    schemaVersion: document.schemaVersion,
+    sourceImage: {
+      revisionId: document.sourceImage.revisionId,
+      ...(document.sourceImage.sha256 ? { sha256: document.sourceImage.sha256 } : {}),
+      ...(document.sourceImage.mediaType ? { mediaType: document.sourceImage.mediaType } : {}),
+      width: document.sourceImage.width,
+      height: document.sourceImage.height,
+    },
     annotations: document.annotations.map((annotation) => {
       const compact = { ...annotation };
       delete compact.fabricObject;
       return compact;
     }),
+    globalInstruction: document.globalInstruction,
+    createdAt: document.createdAt,
+    updatedAt: document.updatedAt,
   };
 }
 
-export function compactIntent(intent: StudioUiIntent): StudioUiIntent {
-  if (intent.type === "save-review" || intent.type === "request-image-edit") {
-    return { type: intent.type, document: compactDocument(intent.document) };
+const COMPOSITION_DOCUMENT_KEYS = [
+  "schema", "schemaVersion", "version", "rendererVersion", "title", "prompt", "aspectRatio", "width", "height",
+  "canvas", "camera", "visualCenter", "lighting", "palette", "style", "meaning", "negativeConstraints", "subjects",
+  "layers", "textZones", "markups", "notes", "requiredContent", "forbiddenContent", "compositionGuidance",
+] as const;
+
+function compactComposition(value: unknown): Record<string, unknown> | undefined {
+  const source = asRecord(value);
+  if (!source) return undefined;
+  const document = asRecord(source.document) ?? source;
+  const compact: Record<string, unknown> = {};
+  for (const key of COMPOSITION_DOCUMENT_KEYS) {
+    if (document[key] !== undefined) compact[key] = clone(document[key]);
   }
-  return { ...intent };
+  return compact;
+}
+
+/** Convert presentation/UI intents into the kernel's PascalCase contract. */
+export function compactIntent(intent: StudioUiIntent): Record<string, unknown> {
+  const raw = intent as unknown as Record<string, unknown>;
+  switch (raw.type) {
+    case "approve-composition":
+      return { type: "ApproveComposition" };
+    case "revise-composition": {
+      const composition = compactComposition(raw.composition ?? raw.document);
+      const instruction = typeof raw.instruction === "string" ? raw.instruction.trim() : "";
+      return {
+        type: "ReviseComposition",
+        ...(instruction ? { summary: instruction } : {}),
+        ...(composition && Object.keys(composition).length ? { composition } : {}),
+      };
+    }
+    case "save-review":
+      return { type: "SaveReview", annotationDocument: compactDocument(raw.document as AnnotationDocument) };
+    case "request-image-edit":
+      return { type: "RequestImageEdit", annotationDocument: compactDocument(raw.document as AnnotationDocument) };
+    case "restore-revision":
+      return { type: "RestoreRevision", revisionId: raw.revisionId };
+    case "select-revision":
+      // Revision selection is a read-only operation and is routed through
+      // visual_project_read by the concrete bridges below.
+      return { type: "SelectRevision", revisionId: raw.revisionId };
+    default:
+      return clone(raw);
+  }
 }
 
 /** Standard arguments sent to `visual_project_advance`. */
 export function buildAdvanceArguments(intent: StudioUiIntent, snapshot: StudioUiSnapshot): Record<string, unknown> {
+  if (isSelectRevision(intent)) {
+    throw new Error("select-revision is read-only; use visual_project_read with atRevisionId.");
+  }
   return {
     projectId: snapshot.projectId ?? "",
     expectedProjectVersion: Number.isFinite(snapshot.projectVersion) ? snapshot.projectVersion : 0,
     commandId: commandId(),
     intent: compactIntent(intent),
+  };
+}
+
+function isSelectRevision(intent: StudioUiIntent): intent is Extract<StudioUiIntent, { type: "select-revision" }> {
+  return intent.type === "select-revision";
+}
+
+function buildReadArguments(intent: Extract<StudioUiIntent, { type: "select-revision" }>, snapshot: StudioUiSnapshot): Record<string, unknown> {
+  return {
+    projectId: snapshot.projectId ?? "",
+    atRevisionId: intent.revisionId,
   };
 }
 
@@ -213,7 +312,7 @@ export class McpAppsHostBridge implements HostBridge {
     } else {
       if (!target || !browserWindow) throw new Error("MCP Apps host window is unavailable");
       const app = new App(
-        { name: "visual-image-studio", version: "0.1.0" },
+        { name: "jia-huatu-v1", version: "1.0.0" },
         {},
         { autoResize: true, strict: true },
       );
@@ -231,7 +330,7 @@ export class McpAppsHostBridge implements HostBridge {
     this.snapshot = clone(options.snapshot ?? {});
     this.app.ontoolresult = (params) => {
       const result = hostResultFrom(params);
-      if (result.snapshot) this.setSnapshot(result.snapshot);
+      if (result.ok && result.snapshot) this.setSnapshot(mergeMutationSnapshot(this.snapshot, result.snapshot));
     };
   }
 
@@ -260,11 +359,14 @@ export class McpAppsHostBridge implements HostBridge {
     try {
       await this.initialize();
       const result = await this.app.callServerTool({
-        name: "visual_project_advance",
-        arguments: buildAdvanceArguments(intent, this.snapshot),
+        name: isSelectRevision(intent) ? "visual_project_read" : "visual_project_advance",
+        arguments: isSelectRevision(intent) ? buildReadArguments(intent, this.snapshot) : buildAdvanceArguments(intent, this.snapshot),
       });
       const hostResult = hostResultFrom(result);
-      if (hostResult.snapshot) this.setSnapshot(hostResult.snapshot);
+      if (hostResult.ok && hostResult.snapshot) {
+        if (isSelectRevision(intent)) this.setSnapshot(hostResult.snapshot);
+        else this.setSnapshot(mergeMutationSnapshot(this.snapshot, hostResult.snapshot));
+      }
       return hostResult;
     } catch (error) {
       return errorResult(error);
@@ -344,9 +446,15 @@ export class HttpHostBridge implements HostBridge {
 
   async sendIntent(intent: StudioUiIntent): Promise<HostBridgeResult> {
     try {
-      const result = await this.callTool("visual_project_advance", buildAdvanceArguments(intent, this.snapshot));
+      const result = await this.callTool(
+        isSelectRevision(intent) ? "visual_project_read" : "visual_project_advance",
+        isSelectRevision(intent) ? buildReadArguments(intent, this.snapshot) : buildAdvanceArguments(intent, this.snapshot),
+      );
       const hostResult = hostResultFrom(result);
-      if (hostResult.snapshot) this.setSnapshot(hostResult.snapshot);
+      if (hostResult.ok && hostResult.snapshot) {
+        if (isSelectRevision(intent)) this.setSnapshot(hostResult.snapshot);
+        else this.setSnapshot(mergeMutationSnapshot(this.snapshot, hostResult.snapshot));
+      }
       return hostResult;
     } catch (error) {
       return errorResult(error);
@@ -413,7 +521,7 @@ export class InMemoryHostBridge implements HostBridge {
     this.intentLog.push(clone(intent));
     const result = this.nextResult ?? { ok: true, message: "已将操作交给宿主。" };
     this.nextResult = undefined;
-    if (result.ok && result.snapshot) this.setSnapshot(result.snapshot);
+    if (result.ok && result.snapshot) this.setSnapshot(mergeMutationSnapshot(this.snapshot, result.snapshot));
     return { ...result, ...(result.snapshot ? { snapshot: clone(result.snapshot) } : {}) };
   }
 

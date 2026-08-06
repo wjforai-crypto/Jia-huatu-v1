@@ -1,15 +1,15 @@
 {
-  "name": "visual-image-studio",
-  "version": "0.1.0+codex.20260805123130",
-  "description": "Preview image composition as deterministic SVG, then annotate generated images for precise GPT Image revisions.",
+  "name": "Jia-huatu-v1",
+  "version": "1.0.0",
+  "description": "Jia Huatu v1: preview image composition as deterministic SVG, then annotate generated images for precise host-mediated revisions.",
   "author": {
     "name": "Wang Jie"
   },
   "skills": "./skills/",
   "interface": {
-    "displayName": "Visual Image Studio",
+    "displayName": "Jia Huatu v1",
     "shortDescription": "Preview composition before generating and precisely revising images.",
-    "longDescription": "Visual Image Studio turns a prompt into a deterministic SVG composition preview, requires explicit approval before generation, and provides an annotation canvas for region-specific revisions, preserve areas, version comparison, and recovery.",
+    "longDescription": "Jia Huatu v1 turns a prompt into a deterministic SVG composition preview, requires explicit approval before host-mediated generation, and provides an annotation canvas for region-specific revisions, preserve areas, version comparison, and recovery.",
     "developerName": "Wang Jie",
     "category": "Design",
     "capabilities": [
@@ -20,7 +20,7 @@
     "defaultPrompt": [
       "Preview this image prompt as a composition before generating it.",
       "Open this image for region-specific annotation and revision.",
-      "Resume my latest Visual Image Studio project."
+      "Resume my latest Jia Huatu v1 project."
     ],
     "brandColor": "#B9783F"
   },

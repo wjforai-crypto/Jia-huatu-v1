@@ -42,17 +42,17 @@ export function mountStudioUi(options: StudioUiOptions): StudioUiController {
   ensureStyles();
   const root = document.createElement("main");
   root.setAttribute("data-visual-image-studio", "shell");
-  root.setAttribute("aria-label", "Visual Image Studio 导演灯箱与编辑暗房");
+  root.setAttribute("aria-label", "Jia Huatu v1 导演灯箱与编辑暗房");
   root.style.cssText = "min-height:100%;width:100%;max-width:1360px;margin:0 auto;padding-bottom:24px";
   const header = document.createElement("header");
   header.className = "vis-shell-header";
   const titleWrap = document.createElement("div");
   const kicker = document.createElement("div");
   kicker.className = "vis-shell-kicker";
-  kicker.textContent = "VISUAL IMAGE STUDIO · DIRECTOR'S LIGHTBOX";
+  kicker.textContent = "JIA HUATU V1 · DIRECTOR'S LIGHTBOX";
   const title = document.createElement("h1");
   title.className = "vis-shell-title";
-  title.textContent = "导演灯箱 / 编辑暗房";
+  title.textContent = "Jia Huatu v1 · 导演灯箱 / 编辑暗房";
   titleWrap.append(kicker, title);
   const status = document.createElement("div");
   status.className = "vis-shell-status";
@@ -70,7 +70,7 @@ export function mountStudioUi(options: StudioUiOptions): StudioUiController {
   let unsubscribe: (() => void) | undefined;
 
   const update = (snapshot: StudioUiSnapshot): void => {
-    title.textContent = snapshot.projectTitle?.trim() || "导演灯箱 / 编辑暗房";
+    title.textContent = snapshot.projectTitle?.trim() || "Jia Huatu v1 · 导演灯箱 / 编辑暗房";
     status.textContent = snapshot.phase ? `项目 ${snapshot.projectId ?? "未命名"} · 当前阶段：${snapshot.phase}` : "构图预演与正式图片审图分开进行。";
     if (snapshot.composition) {
       if (!composition) {

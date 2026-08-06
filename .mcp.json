@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "visual-image-studio": {
+    "jia-huatu-v1": {
       "command": "node",
       "args": ["dist/server.js"],
       "cwd": "."

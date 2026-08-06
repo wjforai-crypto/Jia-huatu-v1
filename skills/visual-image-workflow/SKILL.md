@@ -3,21 +3,21 @@ name: visual-image-workflow
 description: Turn a natural-language image prompt into a reviewable SVG composition preview, require explicit composition approval, generate the real image with the host image tool, then open an annotation canvas for region-specific edits and version comparison. Use for covers, illustrations, posters, keyframes, product concepts, inpainting, outpainting, or any image task where the user wants to inspect composition before generation or circle areas for precise revision.
 ---
 
-# Visual Image Workflow
+# Jia Huatu v1 Workflow
 
-Use the Visual Image Studio MCP tools as the project and version authority. Keep conversation natural; do not expose internal project IDs unless diagnosing a failure.
+This file intentionally keeps the compatibility Skill slug `visual-image-workflow`. Use the Jia Huatu v1 MCP tools as the project and version authority. Internal tool names (`visual_*`) and schemas (`visual-image-studio.*`) are stable integration identifiers. Keep conversation natural; do not expose internal project IDs unless diagnosing a failure.
 
 ## Start or resume
 
 1. For a new prompt, call `visual_project_open` with `mode: create`, the original prompt, use case, aspect ratio, references, expression goals, and hard constraints.
 2. For an existing project, call `visual_project_open` with `mode: resume` and the known project ID.
-3. Read `next` from every result. Never infer the phase from chat history when the project can be read.
+3. Read the `next` field from every result (for example `PlanComposition`, `GenerateImage`, or `EditImage`). Never infer the phase from chat history when the project can be read.
 
 If the tools are missing or disabled, report that the plugin is unavailable. Do not pretend an HTML mockup or a manually written prompt is a completed plugin result.
 
 ## Plan the composition
 
-When `next.kind` is `PlanComposition`:
+When `next` is `PlanComposition`:
 
 1. Convert the user's intent into a versioned `CompositionDocument` containing canvas ratio, subjects with normalized positions, foreground/midground/background, camera, perspective, visual center, visual flow, lighting, palette, text/negative-space zones, semantic meaning, preserve constraints, and negative constraints.
 2. Call `visual_project_advance` with `CompleteEffect` and the exact pending effect ID.
@@ -37,13 +37,14 @@ Never call the image tool before the project returns `GenerateImage`.
 
 ## Generate the real image
 
-When `next.kind` is `GenerateImage`:
+When `next` is `GenerateImage`:
 
 1. Use the packet's compiled prompt, ratio, constraints, and references with the built-in image generation tool.
-2. Do not include SVG labels, frames, arrows, callouts, or grid lines in the final image.
-3. On success, call `visual_artifact_record` with the effect ID and the stable local image path or host artifact reference.
-4. Reopen or inspect the actual generated media before saying generation succeeded.
-5. If the host provides no stable artifact reference, preserve the pending effect and ask the user to import the generated image. Do not send image base64 through ordinary model-visible tool arguments.
+2. Treat the SVG as a storyboard of intent, not a raster source to trace. In the default `interpretive` mode, preserve meaning, visual hierarchy, subject relationships, reading direction, text-safe areas, and hard constraints while allowing the image model to improve silhouette, spacing, scale, perspective, staging, atmosphere, and visual rhythm. Use `strict` only when the user explicitly needs literal placement.
+3. Do not add exact SVG coordinates back into an interpretive or balanced prompt. Do not include SVG labels, frames, arrows, callouts, or grid lines in the final image.
+4. On success, call `visual_artifact_record` with the effect ID and the stable local image path or host artifact reference.
+5. Reopen or inspect the actual generated media before saying generation succeeded.
+6. If the host provides no stable artifact reference, preserve the pending effect and ask the user to import the generated image. Do not send image base64 through ordinary model-visible tool arguments.
 
 An SVG, Prompt, placeholder, or plan is not a generated image.
 

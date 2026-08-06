@@ -1,12 +1,13 @@
-# Visual Image Studio 架构设计
+# Jia Huatu v1 架构设计
 
-状态：架构冻结，功能开发暂停  
-版本：Architecture v1  
-日期：2026-08-05
+状态：当前实现（版本 1.0.0）
+公开仓库、包与插件标识：`Jia-huatu-v1`
+兼容性名称：`visual-image-studio`、`visual-image-workflow` 及 `visual-image-studio.*` Schema 继续保留
+日期：2026-08-06
 
 ## 1. 产品目标
 
-Visual Image Studio 是一个面向 Codex 的视觉工作流插件，不是通用绘图软件。
+Jia Huatu v1 是一个面向 Codex 的视觉工作流插件，不是通用绘图软件。
 
 它只解决一条完整链路：
 
@@ -50,7 +51,7 @@ flowchart TB
         IG["内置 image_gen"]
     end
 
-    subgraph PLUGIN["Visual Image Studio Plugin"]
+    subgraph PLUGIN["Jia Huatu v1 Plugin"]
         MT["MCP Tool Adapter"]
         K["StudioKernel\nopen / advance / read"]
         C["Composition Implementation\nSchema + 固定 SVG Renderer"]
@@ -497,7 +498,7 @@ visual-image-studio/
 
 ## 15. 验收门槛
 
-后续恢复开发时必须逐关通过：
+发布或扩大宿主能力前，必须逐关通过：
 
 ### Gate A：核心 Interface
 
@@ -546,25 +547,20 @@ visual-image-studio/
 
 第一个风险失败时，可无缝降级到 Local Web。第二个风险失败时，“生图后自动进入审图”必须增加一次本地导入，或者改用需要 API Key 的直接 Images Adapter。设计不能伪装已经消除了这个宿主限制。
 
-## 17. 当前暂停点
+## 17. 当前实现状态
 
-已经完成：
+仓库当前以 `Jia-huatu-v1` 1.0.0 作为公开品牌，同时保留旧的内部标识以避免破坏宿主兼容性。下面这些能力已经由现有 TypeScript 实现、MCP 工具和测试覆盖：
 
-- 个人插件骨架与个人 Marketplace 条目。
-- 初始 TypeScript 工程与依赖。
-- `composition`、`annotations`、`project-store` 三个早期核心文件。
-- 5 个行为测试，最后一次运行全部通过。
-- 本文 Architecture v1。
+- `StudioKernel` 及版本检查、幂等命令、Effect 生命周期和恢复路径。
+- Schema 校验后的结构化构图文档，以及确定性 SVG 构图预演。
+- 可编辑的构图预览和审图画布，支持批注、保护区、Overlay、change mask 与 preserve mask。
+- 结构化 Edit Packet，绑定来源图片 Revision，并明确 `guided-overlay` / `exact-mask` 执行模式。
+- 内容寻址 Artifact Store、文件系统/内存 Repository、不可变 Revision DAG、历史版本画廊和分支/恢复。
+- MCP stdio、MCP Apps、Local Web 与 Headless surfaces；Local Web 仅监听 loopback、使用短期令牌和受限工具面。
 
-尚未完成，因此插件当前不可使用：
+仍需宿主或真实媒体闭环确认的边界，不应被文档或静态构图替代：
 
-- StudioKernel 与正式状态机。
-- MCP Server 和 MCP Tools。
-- MCP Apps UI。
-- Local Web 与 Headless Adapter。
-- Fabric.js 审图画布。
-- Mask、Overlay、版本 DAG 和 Artifact Store。
-- Skill 与 image_gen 交接。
-- 插件安装、宿主烟雾测试、真实生图/返修验收。
-
-恢复开发时，先把现有早期文件迁移到本文目录与 Interface 下，再从 Gate A 开始；不能直接继续堆 UI。
+- 图片生成与返修由宿主的 image tool（通常是内置 `image_gen`）执行；MCP Server 只产生 Effect，不持有模型调用能力。
+- 若宿主不能提供稳定的本地媒体或 Artifact 引用，必须由用户显式导入图片，项目才会登记该结果。
+- Codex Desktop 的 MCP Apps 兼容性、真实生图/返修和每张结果的重新打开检查，仍属于发布前实测门槛。
+- 项目不会自动上传、发布或删除用户图片。

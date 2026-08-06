@@ -1,7 +1,32 @@
+# Dependencies and generated output
 node_modules/
 dist/
 coverage/
-*.log
+
+# Environment, credentials, and local runtime state
+.env
+.env.*
+!.env.example
+.visual-image-studio/
 .visual-image-studio-data/
-*.tmp
+visual-image-studio-data/
+logs/
+*.log
+*.pid
+
+# Temporary files and caches
 tmp/
+.tmp/
+*.tmp
+.cache/
+
+# Operating-system debris
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editor/IDE debris
+.idea/
+*.swp
+*.swo
+*~

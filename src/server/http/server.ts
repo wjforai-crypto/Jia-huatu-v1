@@ -398,7 +398,7 @@ export class LocalWebHttpServer {
 
   private sendIndex(response: ServerResponse, bundle: string): void {
     const nonce = randomBytes(16).toString("base64");
-    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Visual Image Studio</title></head><body><main id="app" data-visual-image-studio-root></main><script nonce="${escapeHtml(nonce)}">${safeInlineScript(bundle)}</script></body></html>`;
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Jia Huatu v1</title></head><body><main id="app" data-visual-image-studio-root></main><script nonce="${escapeHtml(nonce)}">${safeInlineScript(bundle)}</script></body></html>`;
     response.statusCode = 200;
     response.setHeader("Content-Type", "text/html; charset=utf-8");
     response.setHeader("Content-Length", Buffer.byteLength(html));

@@ -21,6 +21,13 @@ export type AnnotationMode = "modify" | "preserve" | "comment" | "crop" | "outpa
 
 export type AnnotationKind = StudioTool | "crop" | "outpaint";
 
+/**
+ * The UI only needs the declarative CompositionDocument shape while editing.
+ * Keep this as a type-only import so the browser bundle does not pull in the
+ * server-side renderer or its hashing dependency.
+ */
+import type { CompositionDocument } from "../composition/index.js";
+
 export interface Point {
   x: number;
   y: number;
@@ -93,6 +100,10 @@ export interface CompositionPreviewInput {
   artifactTrust?: "trusted" | "sanitized";
   rendererVersion?: string;
   aspectRatio?: AspectRatio | string;
+  /** Canonical document used by the optional in-place geometry editor. */
+  document?: CompositionDocument;
+  /** Revision identity lets the host correlate a geometry save. */
+  revisionId?: string;
 }
 
 export interface RevisionThumbnail {
@@ -120,7 +131,12 @@ export interface StudioUiSnapshot {
 
 export type StudioUiIntent =
   | { type: "approve-composition" }
-  | { type: "revise-composition"; instruction: string }
+  /**
+   * Text-only revision remains supported.  When `document` is present the
+   * intent carries the complete edited CompositionDocument as the source of
+   * truth; the host can validate it and create a new composition revision.
+   */
+  | { type: "revise-composition"; instruction?: string; document?: CompositionDocument }
   | { type: "save-review"; document: AnnotationDocument }
   | { type: "request-image-edit"; document: AnnotationDocument }
   | { type: "select-revision"; revisionId: string }
@@ -165,6 +181,7 @@ export interface CompositionPreviewOptions {
   bridge?: HostBridge;
   onApprove?: () => void;
   onRevise?: (instruction: string) => void;
+  onDocumentChange?: (document: CompositionDocument) => void;
 }
 
 export interface StudioUiOptions {

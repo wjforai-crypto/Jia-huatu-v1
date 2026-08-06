@@ -3,6 +3,7 @@ import {
   HttpHostBridge,
   InMemoryHostBridge,
   McpAppsHostBridge,
+  buildAdvanceArguments,
   compactIntent,
 } from "../../src/ui/host-bridge.js";
 import type { StudioUiSnapshot } from "../../src/ui/types.js";
@@ -54,10 +55,9 @@ describe("InMemoryHostBridge", () => {
     const result = await bridge.sendIntent({ type: "select-revision", revisionId: "rev-2" });
     expect(result.ok).toBe(true);
     const call = calls[1];
-    expect(call?.name).toBe("visual_project_advance");
+    expect(call?.name).toBe("visual_project_read");
     const args = call?.arguments as Record<string, unknown>;
-    expect(args).toMatchObject({ projectId: "p1", expectedProjectVersion: 5, intent: { type: "select-revision", revisionId: "rev-2" } });
-    expect(typeof args.commandId).toBe("string");
+    expect(args).toEqual({ projectId: "p1", atRevisionId: "rev-2" });
     bridge.dispose();
   });
 
@@ -80,8 +80,9 @@ describe("InMemoryHostBridge", () => {
       updatedAt: "2026-01-01T00:00:00.000Z",
     };
     const compact = compactIntent({ type: "save-review", document });
-    expect(compact.type).toBe("save-review");
-    if (compact.type === "save-review") expect(compact.document.annotations[0]).not.toHaveProperty("fabricObject");
+    expect(compact.type).toBe("SaveReview");
+    expect(compact).toHaveProperty("annotationDocument.annotations[0]");
+    expect(compact).not.toHaveProperty("annotationDocument.annotations[0].fabricObject");
     const result = await bridge.sendIntent({ type: "save-review", document });
     expect(result.ok).toBe(true);
     expect(calls[0]?.url).toBe("http://127.0.0.1:4781/api/tools");
@@ -89,5 +90,89 @@ describe("InMemoryHostBridge", () => {
     const body = JSON.parse(String(calls[0]?.init.body)) as Record<string, unknown>;
     expect(body.name).toBe("visual_project_advance");
     expect(body.arguments).toMatchObject({ projectId: "p2", expectedProjectVersion: 1 });
+
+    const selected = await bridge.sendIntent({ type: "select-revision", revisionId: "rev-3" });
+    expect(selected.ok).toBe(true);
+    const readBody = JSON.parse(String(calls[1]?.init.body)) as Record<string, unknown>;
+    expect(readBody).toEqual({ name: "visual_project_read", arguments: { projectId: "p2", atRevisionId: "rev-3" } });
+  });
+
+  it("does not replace a complete composition snapshot with a bare advance envelope", async () => {
+    const completeSnapshot: StudioUiSnapshot = {
+      projectId: "p2",
+      projectVersion: 1,
+      projectTitle: "水箱很稳，只是滴得慢",
+      phase: "CompositionReady",
+      composition: { svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", title: "水箱很稳，只是滴得慢" },
+    };
+    const fakeFetch = (async () => new Response(JSON.stringify({
+      content: [{ type: "text", text: "advanced" }],
+      structuredContent: { projectId: "p2", projectVersion: 2, phase: "CompositionReady" },
+    }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+    const bridge = new HttpHostBridge({
+      baseUrl: "http://127.0.0.1:4781",
+      token: "secret",
+      fetch: fakeFetch,
+      snapshot: completeSnapshot,
+    });
+    const received: StudioUiSnapshot[] = [];
+    bridge.subscribe((snapshot) => received.push(snapshot));
+
+    await bridge.sendIntent({ type: "revise-composition", instruction: "向左微调" });
+
+    expect(received.at(-1)?.composition).toEqual(completeSnapshot.composition);
+    expect(received.at(-1)?.projectTitle).toBe("水箱很稳，只是滴得慢");
+  });
+
+  it("maps every UI intent to a PascalCase kernel intent and keeps composition requests compact", () => {
+    const composition = {
+      schema: "visual-image-studio.composition",
+      schemaVersion: 1,
+      rendererVersion: "svg-composition-v1",
+      prompt: "A red umbrella",
+      aspectRatio: "3:4",
+      compositionGuidance: "strict",
+      svg: "<svg>must not cross the bridge</svg>",
+      image: "data:image/png;base64,AAAA",
+      markups: [{
+        id: "markup-1",
+        kind: "rect",
+        points: [{ x: 0.2, y: 0.3 }, { x: 0.4, y: 0.5 }],
+        instruction: "放大这个区域",
+      }],
+    };
+    const document = {
+      schemaVersion: "1.0" as const,
+      sourceImage: { revisionId: "img-1", width: 10, height: 10 },
+      annotations: [],
+      globalInstruction: "",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const snapshot = { projectId: "p1", projectVersion: 7 };
+    const cases = [
+      [{ type: "approve-composition" }, "ApproveComposition"],
+      [{ type: "revise-composition", instruction: "move left", composition }, "ReviseComposition"],
+      [{ type: "save-review", document }, "SaveReview"],
+      [{ type: "request-image-edit", document }, "RequestImageEdit"],
+      [{ type: "restore-revision", revisionId: "rev-1" }, "RestoreRevision"],
+    ] as const;
+
+    for (const [input, expectedType] of cases) {
+      const args = buildAdvanceArguments(input as never, snapshot);
+      expect((args.intent as Record<string, unknown>).type).toBe(expectedType);
+      expect(JSON.stringify(args.intent)).not.toContain("<svg>");
+      expect(JSON.stringify(args.intent)).not.toContain("data:image/png");
+    }
+    expect(buildAdvanceArguments({ type: "revise-composition", instruction: "move left", composition } as never, snapshot).intent)
+      .toMatchObject({
+        type: "ReviseComposition",
+        summary: "move left",
+        composition: {
+          prompt: "A red umbrella",
+          compositionGuidance: "strict",
+          markups: [{ id: "markup-1", kind: "rect", instruction: "放大这个区域" }],
+        },
+      });
   });
 });

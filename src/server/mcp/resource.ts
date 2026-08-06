@@ -16,8 +16,8 @@ export interface UiResourceOptions {
 
 const FALLBACK_HTML = `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Visual Image Studio</title></head>
-<body><main><h1>Visual Image Studio</h1><p>The interactive studio bundle is not available in this build. Use the data tools to inspect or advance the project.</p></main></body>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jia Huatu v1</title></head>
+<body><main><h1>Jia Huatu v1</h1><p>The Jia Huatu v1 interactive studio bundle is not available in this build. Use the data tools to inspect or advance the project.</p></main></body>
 </html>`;
 
 async function fileExists(path: string): Promise<boolean> {
@@ -43,7 +43,7 @@ export async function loadUiHtml(options: UiResourceOptions = {}): Promise<strin
     try {
       const javascript = await readFile(bundle, "utf8");
       return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Visual Image Studio</title></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Jia Huatu v1</title></head>
 <body><main id="app" data-visual-image-studio-root></main><script>${javascript.replace(/<\/script/gi, "<\\/script")}</script></body></html>`;
     } catch {
       // Fall through to the explanatory fallback if a bundle disappears during a read.
@@ -57,8 +57,8 @@ export function registerVisualImageStudioResource(
   options: UiResourceOptions = {},
 ): RegisteredResource {
   const uri = options.uri ?? UI_RESOURCE_URI;
-  return registerAppResource(server, "Visual Image Studio UI", uri, {
-    description: "Interactive Visual Image Studio composition preview and review canvas.",
+  return registerAppResource(server, "Jia Huatu v1 UI", uri, {
+    description: "Interactive Jia Huatu v1 composition preview and review canvas.",
   }, async (): Promise<McpUiReadResourceResult> => ({
     contents: [{
       uri,

@@ -8,6 +8,7 @@ export const COMPOSITION_RENDERER_VERSION = "svg-composition-v1" as const;
 export type AspectRatio = "1:1" | "3:4" | "4:5" | "16:9" | "9:16";
 export type LayerKind = "background" | "midground" | "foreground";
 export type SubjectEmphasis = "primary" | "secondary" | "supporting";
+export type CompositionGuidance = "interpretive" | "balanced" | "strict";
 
 export interface NormalizedRect {
   x: number;
@@ -47,6 +48,21 @@ export interface CompositionTextZone extends NormalizedRect {
   normalizedBounds?: NormalizedRect;
 }
 
+export interface CompositionPoint {
+  x: number;
+  y: number;
+}
+
+export type CompositionMarkupKind = "rect" | "freehand" | "arrow";
+
+/** Editor-only review markup. Coordinates are normalized to the composition stage. */
+export interface CompositionMarkup {
+  id: string;
+  kind: CompositionMarkupKind;
+  points: CompositionPoint[];
+  instruction: string;
+}
+
 /** Versioned, JSON-safe source of truth for a composition preview. */
 export interface CompositionDocument {
   schema: "visual-image-studio.composition";
@@ -65,10 +81,14 @@ export interface CompositionDocument {
   palette: string[];
   style: string[];
   meaning: string[];
+  /** Controls how literally the image model should follow preview geometry. */
+  compositionGuidance?: CompositionGuidance;
   negativeConstraints: string[];
   subjects: CompositionSubject[];
   layers: CompositionLayer[];
   textZones: CompositionTextZone[];
+  /** Review marks stay separate from the rendered image but travel with the revision. */
+  markups?: CompositionMarkup[];
   notes: string[];
   requiredContent: string[];
   forbiddenContent: string[];
@@ -84,10 +104,12 @@ export interface CompositionSpecInput {
   palette?: string[];
   style?: string[];
   meaning?: string[];
+  compositionGuidance?: CompositionGuidance;
   negativeConstraints?: string[];
   subjects?: Array<Partial<CompositionSubject> & { label?: string }>;
   layers?: Array<Partial<CompositionLayer> & { kind: LayerKind }>;
   textZones?: Array<Partial<CompositionTextZone> & { label?: string }>;
+  markups?: Array<Partial<CompositionMarkup> & { kind: CompositionMarkupKind }>;
   notes?: string[];
   requiredContent?: string[];
   forbiddenContent?: string[];
@@ -250,6 +272,15 @@ export function createCompositionDocument(input: CompositionDocumentInput): Comp
       alignment: zone.alignment === "center" || zone.alignment === "right" ? zone.alignment : "left",
     } satisfies CompositionTextZone;
   });
+  const markups = (input.markups ?? []).slice(0, 48).map((markup, index) => ({
+    id: trim(markup.id, `markup-${index + 1}`),
+    kind: markup.kind === "rect" || markup.kind === "arrow" ? markup.kind : "freehand",
+    points: (Array.isArray(markup.points) ? markup.points : []).slice(0, 512).map((point) => ({
+      x: clamp(Number(point?.x ?? 0)),
+      y: clamp(Number(point?.y ?? 0)),
+    })),
+    instruction: trim(markup.instruction),
+  } satisfies CompositionMarkup));
   return {
     schema: "visual-image-studio.composition",
     schemaVersion: COMPOSITION_SCHEMA_VERSION,
@@ -272,10 +303,14 @@ export function createCompositionDocument(input: CompositionDocumentInput): Comp
     palette: list(input.palette, ["#D8A56A", "#26384A", "#ECE6DC"]),
     style: list(input.style, ["editorial", "cinematic", "natural light"]),
     meaning: list(input.meaning, ["Make the relationship between subject and environment legible"]),
+    compositionGuidance: input.compositionGuidance === "strict" || input.compositionGuidance === "balanced"
+      ? input.compositionGuidance
+      : "interpretive",
     negativeConstraints: list(input.negativeConstraints, ["Do not introduce unrelated visual subjects"]),
     subjects,
     layers,
     textZones,
+    markups,
     notes: list(input.notes, [], 12),
     requiredContent: list(input.requiredContent, [], 12),
     forbiddenContent: list(input.forbiddenContent, [], 12),
@@ -310,6 +345,9 @@ export function validateCompositionDocument(value: unknown): CompositionValidati
   if (document.schemaVersion !== COMPOSITION_SCHEMA_VERSION) errors.push({ path: "schemaVersion", code: "SCHEMA_VERSION_UNSUPPORTED", message: `Expected schema version ${COMPOSITION_SCHEMA_VERSION}.` });
   if (document.rendererVersion !== COMPOSITION_RENDERER_VERSION) errors.push({ path: "rendererVersion", code: "RENDERER_VERSION_UNSUPPORTED", message: `Expected renderer version ${COMPOSITION_RENDERER_VERSION}.` });
   if (!trim(document.prompt)) errors.push({ path: "prompt", code: "PROMPT_REQUIRED", message: "A non-empty prompt is required." });
+  if (document.compositionGuidance !== undefined && !["interpretive", "balanced", "strict"].includes(document.compositionGuidance)) {
+    errors.push({ path: "compositionGuidance", code: "GUIDANCE_INVALID", message: "Composition guidance must be interpretive, balanced, or strict." });
+  }
   if (!(document.aspectRatio && document.aspectRatio in DIMENSIONS)) errors.push({ path: "aspectRatio", code: "ASPECT_RATIO_INVALID", message: "Unsupported aspect ratio." });
   const [expectedWidth, expectedHeight] = document.aspectRatio && document.aspectRatio in DIMENSIONS ? DIMENSIONS[document.aspectRatio as AspectRatio] : [0, 0];
   if (document.width !== expectedWidth || document.height !== expectedHeight) errors.push({ path: "canvas", code: "DIMENSIONS_MISMATCH", message: "Canvas dimensions do not match its aspect ratio." });
@@ -332,6 +370,27 @@ export function validateCompositionDocument(value: unknown): CompositionValidati
     }
   });
   document.textZones?.forEach((zone, index) => validateRect(zone, `textZones[${index}]`, errors));
+  if (document.markups !== undefined && !Array.isArray(document.markups)) {
+    errors.push({ path: "markups", code: "ARRAY_REQUIRED", message: "Composition markups must be an array." });
+  }
+  document.markups?.forEach((markup, index) => {
+    const path = `markups[${index}]`;
+    if (!markup || typeof markup !== "object") {
+      errors.push({ path, code: "MARKUP_INVALID", message: "Markup must be an object." });
+      return;
+    }
+    if (!trim(markup.id)) errors.push({ path: `${path}.id`, code: "ID_REQUIRED", message: "Markup id is required." });
+    if (!(["rect", "freehand", "arrow"] as const).includes(markup.kind)) errors.push({ path: `${path}.kind`, code: "MARKUP_KIND_INVALID", message: "Unknown composition markup kind." });
+    if (!Array.isArray(markup.points) || markup.points.length < 2) {
+      errors.push({ path: `${path}.points`, code: "MARKUP_POINTS_REQUIRED", message: "Markup requires at least two normalized points." });
+    } else {
+      markup.points.forEach((point, pointIndex) => {
+        if (!isFiniteNumber(point?.x) || point.x < 0 || point.x > 1 || !isFiniteNumber(point?.y) || point.y < 0 || point.y > 1) {
+          errors.push({ path: `${path}.points[${pointIndex}]`, code: "OUT_OF_RANGE", message: "Markup points must be normalized between 0 and 1." });
+        }
+      });
+    }
+  });
   document.layers?.forEach((layer, index) => {
     if (!layer || !["background", "midground", "foreground"].includes(layer.kind)) errors.push({ path: `layers[${index}].kind`, code: "LAYER_KIND_INVALID", message: "Unknown layer kind." });
     if (layer && (!isFiniteNumber(layer.depth) || layer.depth < 0 || layer.depth > 1)) errors.push({ path: `layers[${index}].depth`, code: "DEPTH_INVALID", message: "Layer depth must be between 0 and 1." });
@@ -357,6 +416,91 @@ const escapeXml = (value: string): string => value.replace(/[&<>"']/g, (characte
 const textLimit = (value: string, length: number): string => value.length > length ? `${value.slice(0, Math.max(1, length - 1))}…` : value;
 const n = (value: number): string => value.toFixed(1);
 
+interface RenderRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function measuredTextWidth(value: string, fontSize: number): number {
+  return [...value].reduce((width, character) => {
+    const wide = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]/u.test(character);
+    return width + fontSize * (wide ? 1 : 0.62);
+  }, 0);
+}
+
+function wrapText(value: string, maxWidth: number, fontSize: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  let lineWidth = 0;
+  for (const character of [...value]) {
+    const characterWidth = measuredTextWidth(character, fontSize);
+    line += character;
+    lineWidth += characterWidth;
+    if (lineWidth > maxWidth && line.length > 1) {
+      const breakAt = line.lastIndexOf(" ");
+      if (breakAt > 0) {
+        lines.push(line.slice(0, breakAt + 1));
+        line = line.slice(breakAt + 1);
+        lineWidth = measuredTextWidth(line, fontSize);
+      } else {
+        lines.push(line.slice(0, -1));
+        line = character;
+        lineWidth = characterWidth;
+      }
+    }
+  }
+  if (line || !lines.length) lines.push(line);
+  return lines;
+}
+
+function intersects(first: RenderRect, second: RenderRect): boolean {
+  return Math.min(first.x + first.width, second.x + second.width) > Math.max(first.x, second.x)
+    && Math.min(first.y + first.height, second.y + second.height) > Math.max(first.y, second.y);
+}
+
+function clampLabelRect(rect: RenderRect, stageX: number, stageY: number, stageWidth: number, stageHeight: number): RenderRect {
+  return {
+    ...rect,
+    x: Math.min(stageX + stageWidth - rect.width - 4, Math.max(stageX + 4, rect.x)),
+    y: Math.min(stageY + stageHeight - rect.height - 4, Math.max(stageY + 4, rect.y)),
+  };
+}
+
+function placeLabelRect(
+  preferred: RenderRect,
+  stageX: number,
+  stageY: number,
+  stageWidth: number,
+  stageHeight: number,
+  placed: RenderRect[],
+): RenderRect {
+  const candidates = [
+    preferred,
+    { ...preferred, y: preferred.y - preferred.height - 8 },
+    { ...preferred, y: preferred.y + preferred.height + 8 },
+    { ...preferred, x: preferred.x + preferred.width + 8 },
+    { ...preferred, x: preferred.x - preferred.width - 8 },
+    { ...preferred, x: preferred.x + preferred.width + 8, y: preferred.y - preferred.height - 8 },
+    { ...preferred, x: preferred.x - preferred.width - 8, y: preferred.y + preferred.height + 8 },
+  ].map((candidate) => clampLabelRect(candidate, stageX, stageY, stageWidth, stageHeight));
+  const available = candidates.find((candidate) => !placed.some((other) => intersects(candidate, other)));
+  if (available) return available;
+  const step = preferred.height + 8;
+  for (let row = 0; row * step <= stageHeight; row += 1) {
+    for (let column = 0; column * step <= stageWidth; column += 1) {
+      const candidate = clampLabelRect({
+        ...preferred,
+        x: stageX + 4 + column * step,
+        y: stageY + 4 + row * step,
+      }, stageX, stageY, stageWidth, stageHeight);
+      if (!placed.some((other) => intersects(candidate, other))) return candidate;
+    }
+  }
+  return candidates[0]!;
+}
+
 /** Render only declarative SVG. No input is ever interpreted as markup or script. */
 export function renderCompositionSvg(document: CompositionDocument): string {
   assertValidCompositionDocument(document);
@@ -370,13 +514,32 @@ export function renderCompositionSvg(document: CompositionDocument): string {
   const primary = document.palette[0] ?? "#D8A56A";
   const ink = document.palette[1] ?? "#26384A";
   const paper = document.palette[2] ?? "#ECE6DC";
+  const placedSubjectLabels: RenderRect[] = [];
   const subjectMarkup = document.subjects.map((subject, index) => {
     const x = stageX + subject.x * stageWidth;
     const y = stageY + subject.y * stageHeight;
     const w = subject.width * stageWidth;
     const h = subject.height * stageHeight;
     const stroke = subject.emphasis === "primary" ? primary : "#8DA0A8";
-    return `<g data-region="subject-${index + 1}"><rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(Math.min(26, w * 0.08))}" fill="${escapeXml(stroke)}" fill-opacity="0.10" stroke="${escapeXml(stroke)}" stroke-width="3"/><circle cx="${n(x + w * 0.5)}" cy="${n(y + h * 0.22)}" r="${n(Math.max(10, Math.min(w, h) * 0.1))}" fill="${escapeXml(stroke)}" fill-opacity="0.28"/><path d="M ${n(x + w * 0.5)} ${n(y + h * 0.32)} L ${n(x + w * 0.5)} ${n(y + h * 0.72)}" stroke="${escapeXml(stroke)}" stroke-width="${n(Math.max(5, w * 0.035))}" stroke-linecap="round" opacity="0.38"/><rect x="${n(x + 10)}" y="${n(y + h - 42)}" width="${n(Math.max(80, w - 20))}" height="32" rx="16" fill="#101820" fill-opacity="0.78"/><text x="${n(x + 22)}" y="${n(y + h - 20)}" fill="#fff" font-size="16" font-family="sans-serif">${escapeXml(textLimit(subject.label, 14))}</text></g>`;
+    const label = textLimit(subject.label, 14);
+    const labelWidth = Math.min(
+      Math.max(40, Math.min(w - 20, stageWidth - 8)),
+      Math.max(80, measuredTextWidth(label, 16) + 24),
+    );
+    const labelRect = placeLabelRect(
+      { x: x + 10, y: y + h - 42, width: labelWidth, height: 32 },
+      stageX,
+      stageY,
+      stageWidth,
+      stageHeight,
+      placedSubjectLabels,
+    );
+    placedSubjectLabels.push(labelRect);
+    const bracketSize = Math.min(28, Math.max(12, Math.min(w, h) * 0.12));
+    const centerPointSize = Math.min(8, Math.max(4, Math.min(w, h) * 0.02));
+    const centerX = x + w * 0.5;
+    const centerY = y + h * 0.5;
+    return `<g data-region="subject-${index + 1}"><rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(Math.min(26, w * 0.08))}" fill="none" stroke="${escapeXml(stroke)}" stroke-opacity="0.32" stroke-width="2"/><path data-marker="subject-bracket" d="M ${n(x)} ${n(y + bracketSize)} V ${n(y)} H ${n(x + bracketSize)} M ${n(x + w - bracketSize)} ${n(y)} H ${n(x + w)} V ${n(y + bracketSize)} M ${n(x)} ${n(y + h - bracketSize)} V ${n(y + h)} H ${n(x + bracketSize)} M ${n(x + w - bracketSize)} ${n(y + h)} H ${n(x + w)} V ${n(y + h - bracketSize)}" fill="none" stroke="${escapeXml(stroke)}" stroke-opacity="0.48" stroke-width="2"/><rect data-marker="subject-center" x="${n(centerX - centerPointSize * 0.5)}" y="${n(centerY - centerPointSize * 0.5)}" width="${n(centerPointSize)}" height="${n(centerPointSize)}" rx="${n(centerPointSize * 0.5)}" fill="${escapeXml(stroke)}" fill-opacity="0.5"/><rect x="${n(labelRect.x)}" y="${n(labelRect.y)}" width="${n(labelRect.width)}" height="${n(labelRect.height)}" rx="16" fill="#101820" fill-opacity="0.78"/><text x="${n(labelRect.x + 12)}" y="${n(labelRect.y + 22)}" fill="#fff" font-size="16" font-family="sans-serif">${escapeXml(label)}</text></g>`;
   }).join("");
   const textZoneMarkup = document.textZones.map((zone, index) => {
     const x = stageX + zone.x * stageWidth;
@@ -390,11 +553,52 @@ export function renderCompositionSvg(document: CompositionDocument): string {
     return `<path data-layer="${escapeXml(layer.id)}" d="M ${n(stageX)} ${n(y)} C ${n(stageX + stageWidth * 0.28)} ${n(y - 48)}, ${n(stageX + stageWidth * 0.68)} ${n(y + 42)}, ${n(stageX + stageWidth)} ${n(y - 8)} L ${n(stageX + stageWidth)} ${n(stageY + stageHeight)} L ${n(stageX)} ${n(stageY + stageHeight)} Z" fill="${escapeXml(index === 1 ? primary : paper)}" opacity="${(0.24 + index * 0.08).toFixed(2)}"/>`;
   }).join("");
   const panelX = stageX + stageWidth + margin;
-  const meaning = document.meaning.slice(0, 3).map((item, index) => `<text x="${n(panelX)}" y="${n(stageY + 276 + index * 34)}" fill="#D8E1E5" font-size="17" font-family="sans-serif">${index + 1}. ${escapeXml(textLimit(item, 18))}</text>`).join("");
-  const styles = document.style.slice(0, 4).map((item, index) => `<g transform="translate(${n(panelX + (index % 2) * (panelWidth * 0.5))},${n(stageY + 448 + Math.floor(index / 2) * 42)})"><rect width="${n(panelWidth * 0.44)}" height="30" rx="15" fill="#fff" fill-opacity="0.08"/><text x="12" y="21" fill="#EDF3F5" font-size="15" font-family="sans-serif">${escapeXml(textLimit(item, 8))}</text></g>`).join("");
-  const promptLines = textLimit(document.prompt, 180).match(/.{1,42}/gu) ?? [""];
-  const promptMarkup = promptLines.slice(0, 5).map((line, index) => `<text x="${n(panelX)}" y="${n(stageY + 624 + index * 23)}" fill="#9FAFB6" font-size="15" font-family="sans-serif">${escapeXml(line)}</text>`).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" data-renderer-version="${COMPOSITION_RENDERER_VERSION}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeXml(document.title)}"><defs><linearGradient id="stage-bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${escapeXml(ink)}"/><stop offset="1" stop-color="#111A21"/></linearGradient><clipPath id="stage-clip"><rect x="${stageX}" y="${stageY}" width="${stageWidth}" height="${stageHeight}" rx="20"/></clipPath></defs><rect width="${width}" height="${height}" fill="#0B1116"/><text x="${margin}" y="${margin + 20}" fill="#F4F0E8" font-size="32" font-weight="700" font-family="sans-serif">${escapeXml(document.title)}</text><text x="${width - margin}" y="${margin + 16}" text-anchor="end" fill="#8FA0A8" font-size="16" letter-spacing="2" font-family="sans-serif">COMPOSITION · ${escapeXml(document.aspectRatio)}</text><g clip-path="url(#stage-clip)"><rect x="${stageX}" y="${stageY}" width="${stageWidth}" height="${stageHeight}" fill="url(#stage-bg)"/>${layerMarkup}<path d="M ${n(stageX + stageWidth / 2)} ${stageY} V ${n(stageY + stageHeight)} M ${stageX} ${n(stageY + stageHeight / 2)} H ${n(stageX + stageWidth)}" stroke="#fff" stroke-opacity="0.08"/>${subjectMarkup}${textZoneMarkup}</g><rect x="${stageX}" y="${stageY}" width="${stageWidth}" height="${stageHeight}" rx="20" fill="none" stroke="#E9E3D8" stroke-opacity="0.32" stroke-width="2"/><g><text x="${n(panelX)}" y="${n(stageY + 10)}" fill="${escapeXml(primary)}" font-size="13" font-weight="700" letter-spacing="2" font-family="sans-serif">DIRECTOR&apos;S BRIEF</text><text x="${n(panelX)}" y="${n(stageY + 54)}" fill="#F4F0E8" font-size="18" font-weight="700" font-family="sans-serif">Camera</text><text x="${n(panelX)}" y="${n(stageY + 84)}" fill="#B9C7CD" font-size="16" font-family="sans-serif">${escapeXml(textLimit(document.camera, 20))}</text><text x="${n(panelX)}" y="${n(stageY + 126)}" fill="#F4F0E8" font-size="18" font-weight="700" font-family="sans-serif">Visual center</text><text x="${n(panelX)}" y="${n(stageY + 156)}" fill="#B9C7CD" font-size="16" font-family="sans-serif">${escapeXml(textLimit(document.visualCenter, 20))}</text><text x="${n(panelX)}" y="${n(stageY + 198)}" fill="#F4F0E8" font-size="18" font-weight="700" font-family="sans-serif">Lighting</text><text x="${n(panelX)}" y="${n(stageY + 228)}" fill="#B9C7CD" font-size="16" font-family="sans-serif">${escapeXml(textLimit(document.lighting, 20))}</text><text x="${n(panelX)}" y="${n(stageY + 260)}" fill="#F4F0E8" font-size="18" font-weight="700" font-family="sans-serif">Meaning</text>${meaning}<text x="${n(panelX)}" y="${n(stageY + 414)}" fill="#F4F0E8" font-size="18" font-weight="700" font-family="sans-serif">Style</text>${styles}<line x1="${n(panelX)}" x2="${n(panelX + panelWidth)}" y1="${n(stageY + 558)}" y2="${n(stageY + 558)}" stroke="#fff" stroke-opacity="0.12"/><text x="${n(panelX)}" y="${n(stageY + 594)}" fill="#F4F0E8" font-size="18" font-weight="700" font-family="sans-serif">Brief</text>${promptMarkup}</g></svg>`;
+  const panelTextWidth = Math.max(120, panelWidth - 12);
+  const panelLineHeight = 22;
+  const panelMarkup: string[] = [];
+  let panelY = stageY + 10;
+  const addPanelLines = (value: string, fontSize: number, fill: string, weight?: string): void => {
+    const lines = wrapText(value, panelTextWidth, fontSize);
+    for (const line of lines) {
+      panelMarkup.push(`<text x="${n(panelX)}" y="${n(panelY)}" fill="${fill}" font-size="${fontSize}"${weight ? ` font-weight="${weight}"` : ""} font-family="sans-serif">${escapeXml(line)}</text>`);
+      panelY += panelLineHeight;
+    }
+  };
+  const addPanelSection = (heading: string, value: string): void => {
+    addPanelLines(heading, 18, "#F4F0E8", "700");
+    panelY += 4;
+    addPanelLines(value, 16, "#B9C7CD");
+    panelY += 12;
+  };
+  addPanelLines("DIRECTOR'S BRIEF", 13, escapeXml(primary), "700");
+  panelY += 18;
+  addPanelSection("Camera", document.camera);
+  addPanelSection("Visual center", document.visualCenter);
+  addPanelSection("Lighting", document.lighting);
+  addPanelLines("Meaning", 18, "#F4F0E8", "700");
+  panelY += 4;
+  document.meaning.slice(0, 3).forEach((item, index) => {
+    addPanelLines(`${index + 1}. ${item}`, 17, "#D8E1E5");
+    panelY += 4;
+  });
+  panelY += 10;
+  addPanelLines("Style", 18, "#F4F0E8", "700");
+  panelY += 8;
+  const styleTop = panelY - panelLineHeight;
+  const styles = document.style.slice(0, 4);
+  styles.forEach((item, index) => {
+    const x = panelX + (index % 2) * (panelWidth * 0.5);
+    const y = styleTop + Math.floor(index / 2) * 38;
+    panelMarkup.push(`<g transform="translate(${n(x)},${n(y)})"><rect width="${n(panelWidth * 0.44)}" height="30" rx="15" fill="#fff" fill-opacity="0.08"/><text x="12" y="21" fill="#EDF3F5" font-size="15" font-family="sans-serif">${escapeXml(item)}</text></g>`);
+  });
+  panelY = styleTop + Math.ceil(styles.length / 2) * 38 + 14;
+  panelMarkup.push(`<line x1="${n(panelX)}" x2="${n(panelX + panelWidth)}" y1="${n(panelY)}" y2="${n(panelY)}" stroke="#fff" stroke-opacity="0.12"/>`);
+  panelY += 36;
+  addPanelLines("Brief", 18, "#F4F0E8", "700");
+  panelY += 8;
+  addPanelLines(document.prompt, 15, "#9FAFB6");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" data-renderer-version="${COMPOSITION_RENDERER_VERSION}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeXml(document.title)}"><defs><linearGradient id="stage-bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${escapeXml(ink)}"/><stop offset="1" stop-color="#111A21"/></linearGradient><clipPath id="stage-clip"><rect x="${stageX}" y="${stageY}" width="${stageWidth}" height="${stageHeight}" rx="20"/></clipPath></defs><rect width="${width}" height="${height}" fill="#0B1116"/><text x="${margin}" y="${margin + 20}" fill="#F4F0E8" font-size="32" font-weight="700" font-family="sans-serif">${escapeXml(document.title)}</text><text x="${width - margin}" y="${margin + 16}" text-anchor="end" fill="#8FA0A8" font-size="16" letter-spacing="2" font-family="sans-serif">COMPOSITION · ${escapeXml(document.aspectRatio)}</text><g clip-path="url(#stage-clip)"><rect x="${stageX}" y="${stageY}" width="${stageWidth}" height="${stageHeight}" fill="url(#stage-bg)"/>${layerMarkup}<path d="M ${n(stageX + stageWidth / 2)} ${stageY} V ${n(stageY + stageHeight)} M ${stageX} ${n(stageY + stageHeight / 2)} H ${stageX + stageWidth}" stroke="#fff" stroke-opacity="0.08"/>${subjectMarkup}${textZoneMarkup}</g><rect x="${stageX}" y="${stageY}" width="${stageWidth}" height="${stageHeight}" rx="20" fill="none" stroke="#E9E3D8" stroke-opacity="0.32" stroke-width="2"/><g>${panelMarkup.join("")}</g></svg>`;
+  return svg;
 }
 
 export const renderCompositionDocumentSvg = renderCompositionSvg;
@@ -414,20 +618,72 @@ export interface GenerationEffectOptions {
   briefPrompt?: string;
 }
 
+function horizontalRegion(x: number): "left" | "center" | "right" {
+  return x < 1 / 3 ? "left" : x > 2 / 3 ? "right" : "center";
+}
+
+function verticalRegion(y: number): "upper" | "middle" | "lower" {
+  return y < 1 / 3 ? "upper" : y > 2 / 3 ? "lower" : "middle";
+}
+
+function qualitativeRegion(rect: NormalizedRect): string {
+  return `${verticalRegion(rect.y + rect.height / 2)}-${horizontalRegion(rect.x + rect.width / 2)}`;
+}
+
+function qualitativeScale(rect: NormalizedRect): "small" | "medium" | "large" {
+  const area = rect.width * rect.height;
+  return area < 0.08 ? "small" : area > 0.24 ? "large" : "medium";
+}
+
+function guidanceInstruction(mode: CompositionGuidance): string {
+  if (mode === "strict") {
+    return "Strict composition fidelity: follow the approved subject and text-zone geometry closely. Exact normalized coordinates are supplied below because placement is a hard requirement.";
+  }
+  if (mode === "balanced") {
+    return "Balanced composition guidance: preserve the approved visual hierarchy, approximate regions, reading direction, and negative space, while refining spacing, silhouette, perspective, and environmental detail for a polished final image.";
+  }
+  return "Composition guidance: Use the approved SVG as an interpretive storyboard, not an image to trace. Preserve narrative meaning, subject relationships, reading direction, text-safe areas, and hard constraints. You may improve silhouettes, spacing, scale, perspective, and visual rhythm, as well as staging and environment details, when that makes the final image more beautiful or expressive.";
+}
+
 export function buildGenerationPrompt(document: CompositionDocument, briefPrompt?: string): string {
   assertValidCompositionDocument(document);
-  const subjects = document.subjects.map((subject, index) => `${index + 1}. ${subject.label} (${subject.role}), normalized position (${subject.x.toFixed(3)},${subject.y.toFixed(3)}) and size ${subject.width.toFixed(3)}x${subject.height.toFixed(3)}; pose: ${subject.pose}`).join("\n");
+  const guidance = document.compositionGuidance ?? "interpretive";
+  const strict = guidance === "strict";
+  const subjects = document.subjects.map((subject, index) => strict
+    ? `${index + 1}. ${subject.label} (${subject.role}, ${subject.emphasis}), normalized position (${subject.x.toFixed(3)},${subject.y.toFixed(3)}) and size ${subject.width.toFixed(3)}x${subject.height.toFixed(3)}; pose: ${subject.pose}`
+    : `${index + 1}. ${subject.label} (${subject.role}, ${subject.emphasis}); approved region: ${qualitativeRegion(subject)}; visual scale: ${qualitativeScale(subject)}; pose/action: ${subject.pose}. Preserve its narrative role, but do not trace the preview box.`).join("\n");
   const layers = document.layers.map((layer) => `${layer.kind}: ${layer.label} — ${layer.description} (depth ${layer.depth.toFixed(2)})`).join("\n");
-  const zones = document.textZones.map((zone) => `${zone.label} at (${zone.x.toFixed(3)},${zone.y.toFixed(3)}) size ${zone.width.toFixed(3)}x${zone.height.toFixed(3)}`).join("; ");
+  const zones = document.textZones.map((zone) => strict
+    ? `${zone.label} at (${zone.x.toFixed(3)},${zone.y.toFixed(3)}) size ${zone.width.toFixed(3)}x${zone.height.toFixed(3)}`
+    : `${zone.label} in the ${qualitativeRegion(zone)} area (${qualitativeScale(zone)} text-safe space, ${zone.alignment} aligned)`).join("; ");
+  const markupInstructions = (document.markups ?? [])
+    .filter((markup) => markup.instruction.trim())
+    .map((markup, index) => {
+      const xs = markup.points.map((point) => point.x);
+      const ys = markup.points.map((point) => point.y);
+      const bounds = {
+        x: Math.min(...xs),
+        y: Math.min(...ys),
+        width: Math.max(0.001, Math.max(...xs) - Math.min(...xs)),
+        height: Math.max(0.001, Math.max(...ys) - Math.min(...ys)),
+      };
+      const location = strict
+        ? markup.points.map((point) => `${point.x.toFixed(3)},${point.y.toFixed(3)}`).join(" -> ")
+        : qualitativeRegion(bounds);
+      return `${index + 1}. ${markup.instruction} (${markup.kind}, ${location})`;
+    })
+    .join("\n");
   return [
     briefPrompt?.trim() || document.prompt,
     `Canvas: ${document.aspectRatio} (${document.width}x${document.height}).`,
+    guidanceInstruction(guidance),
     `Camera: ${document.camera}. Visual center: ${document.visualCenter}. Lighting: ${document.lighting}.`,
     `Subjects:\n${subjects || "Use the brief to establish a clear principal subject."}`,
     `Layers:\n${layers}`,
     `Palette: ${document.palette.join(", ")}. Style: ${document.style.join(", ")}.`,
     `Meaning: ${document.meaning.join("; ")}.`,
     zones ? `Reserve these text/negative-space zones (${zones}); do not render random lettering, labels, or watermarks.` : "Do not add random lettering, labels, or watermarks.",
+    markupInstructions ? `Composition review instructions:\n${markupInstructions}` : "No additional composition review markups.",
     `Required content: ${document.requiredContent.join("; ") || "none"}. Forbidden content: ${document.forbiddenContent.join("; ") || "none"}.`,
     `Negative constraints: ${document.negativeConstraints.join("; ")}.`,
     "Return one finished natural image. Do not include composition boxes, guides, annotations, or UI chrome.",

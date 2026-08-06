@@ -1,42 +1,72 @@
-# Visual Image Studio
+# Jia Huatu v1
 
-Visual Image Studio is a local-first Codex plugin for a reviewable visual workflow:
+Jia Huatu v1（公开仓库、npm 包与 Codex 插件标识：`Jia-huatu-v1`）是一个 local-first 的视觉工作流插件。它把自然语言意图变成可审阅的构图，再把真实图片交给宿主工具生成，并用可编辑批注和版本历史完成返修。
 
-`prompt -> structured composition -> deterministic SVG preview -> explicit approval -> image generation -> annotated review -> targeted edit`
+```text
+prompt → structured composition → deterministic SVG preview
+      → explicit approval → host image generation
+      → annotated review → targeted edit → inspected revision
+```
 
-The plugin does not call an image model by itself. It emits auditable generation/edit effects; the host executes the approved effect with its image tool and records the resulting local artifact.
+它不是通用绘图软件，也不会把 SVG、Prompt 或占位文件冒充成已生成的图片。
 
-## Codex tools
+## 当前能力
 
-- `visual_project_open` — create or resume a project.
-- `visual_project_advance` — apply one version-checked intent.
-- `visual_project_read` — read project state and immutable revisions.
-- `visual_artifact_record` — import a local PNG, JPEG, WebP, or GIF for the active image effect.
-- `visual_studio_open` — open the MCP Apps composition/review canvas.
+- Schema 校验后的结构化构图文档与确定性 SVG 预演（画幅、主体、层次、镜头、留白和约束）。
+- 可编辑构图预览与审图画布，支持矩形、椭圆、套索、笔刷、箭头、文字、保护区和扩图边界。
+- 结构化批注、Overlay、change mask、preserve mask 与 Edit Packet；每个返修绑定明确的来源图片 Revision。
+- 不可变 Revision DAG、分支/恢复、内容寻址 Artifact Store 和历史版本比较画廊。
+- MCP stdio、MCP Apps、Headless，以及仅监听 `127.0.0.1` 的 token-protected Local Web 回退。
 
-The bundled `visual-image-workflow` Skill coordinates the full approval flow. Image generation and editing remain explicit host actions; the plugin never publishes content.
+## 工作边界
 
-## Development
+插件只负责项目状态、构图/批注数据、Effect 和本地制品登记。生成与返修由宿主的 image tool（通常是内置 `image_gen`）执行；插件本身不持有模型调用能力，不自动上传、发布或删除图片。宿主如果不给出稳定的本地媒体或 Artifact 引用，需要用户显式导入生成结果后才能登记。
+
+## 使用与开发
+
+要求 Node.js 20 或更高版本，并使用仓库锁定的 pnpm：
 
 ```powershell
-pnpm install
+corepack enable
+corepack prepare pnpm@10.30.3 --activate
+pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-`pnpm verify` runs TypeScript checking, Vitest, and both production bundles.
-
-The default server uses stdio:
+`pnpm verify` 执行 TypeScript 检查、Vitest 测试和生产构建。默认 MCP Server 使用 stdio：
 
 ```powershell
 node dist/server.js
 ```
 
-The token-protected Local Web fallback can be started for an existing project:
+需要浏览器回退时，可为已有项目启动 Local Web：
 
 ```powershell
 node dist/server.js --web --project <project-id>
 ```
 
-It binds only to `127.0.0.1`, uses an expiring bearer token, forwards only the five fixed tools, and serves only artifacts referenced by durable project snapshots.
+Local Web 只绑定 loopback，使用短期 bearer token、严格 CSP、固定工具面，并且只服务持久化快照引用的制品。
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for domain boundaries and state transitions.
+## MCP 工具与兼容性名称
+
+公开品牌使用 `Jia-huatu-v1` / `Jia Huatu v1`；为兼容已有宿主，内部名称保持不变：
+
+- `visual_project_open`：创建或恢复项目。
+- `visual_project_advance`：按项目版本提交一个 Intent。
+- `visual_project_read`：读取状态与不可变历史。
+- `visual_artifact_record`：登记显式导入的 PNG、JPEG、WebP 或 GIF。
+- `visual_studio_open`：打开 MCP Apps 构图/审图画布。
+
+Skill slug 仍为 `visual-image-workflow`，Composition、Annotation、Headless 等 Schema 仍使用 `visual-image-studio.*` 前缀。请不要在集成中把这些内部兼容名替换为公开品牌。
+
+## 隐私与本地优先
+
+项目快照、事件、批注、Mask 和图片制品默认写入宿主提供的本地数据目录；项目 JSON 不内嵌大段 base64。路径会 canonicalize，导入时校验真实 MIME、大小和内容哈希。除非用户另行操作，数据不会自动上传或发布。
+
+## 限制
+
+- 本仓库不直接调用图像模型；可用模型、额度和结果引用方式由宿主决定。
+- 生成/返修的真实媒体仍需重新打开检查，并由用户确认后才算完成。
+- Codex Desktop 的 MCP Apps 兼容性和 image_gen 的稳定 Artifact 交接需要在目标宿主上实测。
+
+架构与状态边界见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。

@@ -6,11 +6,48 @@ import {
 } from "../src/core/composition.js";
 import {
   COMPOSITION_RENDERER_VERSION,
+  buildGenerationPrompt,
   compileGenerationEffect,
   createCompositionDocument,
   renderComposition,
+  renderCompositionSvg as renderVersionedCompositionSvg,
   validateCompositionDocument,
 } from "../src/composition/index.js";
+
+interface SvgRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function subjectLabelRects(svg: string): SvgRect[] {
+  return [...svg.matchAll(/<g data-region="subject-\d+">([\s\S]*?)<\/g>/g)].map((group) => {
+    const rects = [...group[1]!.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)];
+    const label = rects.at(-1);
+    if (!label) throw new Error("Subject label rectangle missing from rendered SVG.");
+    return {
+      x: Number(label[1]),
+      y: Number(label[2]),
+      width: Number(label[3]),
+      height: Number(label[4]),
+    };
+  });
+}
+
+function decodedTextNodes(svg: string): string[] {
+  return [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/g)].map((match) => match[1]!
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'"));
+}
+
+function rectsOverlap(first: SvgRect, second: SvgRect): boolean {
+  return Math.min(first.x + first.width, second.x + second.width) > Math.max(first.x, second.x)
+    && Math.min(first.y + first.height, second.y + second.height) > Math.max(first.y, second.y);
+}
 
 describe("composition preview seam", () => {
   it("turns a partial visual brief into a bounded composition specification", () => {
@@ -84,6 +121,51 @@ describe("composition preview seam", () => {
     expect(first.width / first.height).toBeCloseTo(16 / 9, 4);
   });
 
+  it("keeps overlapping subject label badges separate", () => {
+    const document = createCompositionDocument({
+      prompt: "cinematic rainy street with one red umbrella",
+      aspectRatio: "16:9",
+      subjects: [
+        { id: "umbrella", label: "Red umbrella", x: 0.68, y: 0.59, width: 0.2, height: 0.31 },
+        { id: "street", label: "Wet street", x: 0.06, y: 0.58, width: 0.88, height: 0.35, emphasis: "secondary" },
+      ],
+      meaning: ["shelter"],
+      style: ["cinematic"],
+    });
+
+    const svg = renderVersionedCompositionSvg(document);
+    const labels = subjectLabelRects(svg);
+
+    expect(labels).toHaveLength(2);
+    expect(rectsOverlap(labels[0]!, labels[1]!)).toBe(false);
+    expect(svg).toContain('data-marker="subject-bracket"');
+    expect(svg).toContain('data-marker="subject-center"');
+    expect(svg).not.toContain("<circle");
+  });
+
+  it("wraps the right panel without truncating Camera, Visual center, Lighting, or Brief", () => {
+    const camera = "A very wide camera framing description";
+    const visualCenter = "The primary visual center is the umbrella";
+    const lighting = "Soft directional light with a clear rim";
+    const prompt = "A long brief that should wrap across multiple right panel lines without losing any words.";
+    const document = createCompositionDocument({
+      prompt,
+      aspectRatio: "3:4",
+      camera,
+      visualCenter,
+      lighting,
+      meaning: ["shelter"],
+      style: ["cinematic"],
+    });
+
+    const text = decodedTextNodes(renderVersionedCompositionSvg(document)).join("");
+
+    expect(text).toContain(camera);
+    expect(text).toContain(visualCenter);
+    expect(text).toContain(lighting);
+    expect(text).toContain(prompt);
+  });
+
   it("compiles a generation effect without executing a model", () => {
     const document = createCompositionDocument({ prompt: "A red umbrella in rain", meaning: ["shelter"] });
     const effect = compileGenerationEffect(document, { includePreviewSvg: true });
@@ -91,5 +173,60 @@ describe("composition preview seam", () => {
     expect(effect.prompt).toContain("A red umbrella in rain");
     expect(effect.preview.svg).toContain("<svg");
     expect(effect.rendererVersion).toBe(COMPOSITION_RENDERER_VERSION);
+  });
+
+  it("preserves composition-stage markups and compiles their instructions", () => {
+    const document = createCompositionDocument({
+      prompt: "A stable water tank with one slow drop",
+      aspectRatio: "16:9",
+      markups: [{
+        id: "markup-1",
+        kind: "freehand",
+        points: [{ x: 0.52, y: 0.42 }, { x: 0.61, y: 0.48 }],
+        instruction: "把水杯向左靠近水滴",
+      }],
+    });
+
+    expect(document.markups).toEqual([{
+      id: "markup-1",
+      kind: "freehand",
+      points: [{ x: 0.52, y: 0.42 }, { x: 0.61, y: 0.48 }],
+      instruction: "把水杯向左靠近水滴",
+    }]);
+    expect(validateCompositionDocument(document).valid).toBe(true);
+    expect(compileGenerationEffect(document).prompt).toContain("把水杯向左靠近水滴");
+  });
+
+  it("treats the SVG as an interpretive storyboard by default instead of tracing exact geometry", () => {
+    const document = createCompositionDocument({
+      prompt: "A stable water tank with one slow drop and Xiaohei catching it with an emergency cup",
+      aspectRatio: "16:9",
+      subjects: [
+        { id: "tank", label: "稳定的大水箱", role: "metaphor", pose: "still", emphasis: "primary", x: 0.08, y: 0.24, width: 0.42, height: 0.58 },
+        { id: "xiaohei", label: "认真接水的小黑", role: "character", pose: "holding a cup", emphasis: "secondary", x: 0.53, y: 0.48, width: 0.18, height: 0.32 },
+      ],
+      requiredContent: ["exactly one slow drop", "small emergency cup"],
+    });
+
+    const prompt = buildGenerationPrompt(document);
+    expect(prompt).toContain("interpretive storyboard");
+    expect(prompt).toContain("You may improve silhouettes, spacing, scale, perspective, and visual rhythm");
+    expect(prompt).toContain("稳定的大水箱");
+    expect(prompt).not.toContain("normalized position (0.080,0.240)");
+    expect(prompt).not.toContain("size 0.420x0.580");
+    expect(prompt).toContain("exactly one slow drop");
+  });
+
+  it("supports an explicit strict mode when exact placement really matters", () => {
+    const document = createCompositionDocument({
+      prompt: "A red umbrella in rain",
+      compositionGuidance: "strict",
+      subjects: [{ id: "umbrella", label: "red umbrella", role: "subject", pose: "open", emphasis: "primary", x: 0.55, y: 0.12, width: 0.38, height: 0.42 }],
+    });
+
+    const prompt = buildGenerationPrompt(document);
+    expect(prompt).toContain("Strict composition fidelity");
+    expect(prompt).toContain("normalized position (0.550,0.120)");
+    expect(prompt).toContain("size 0.380x0.420");
   });
 });
